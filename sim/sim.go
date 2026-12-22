@@ -20,6 +20,7 @@ type Opcoes struct {
 	Nos                  int
 	AtrasoMin, AtrasoMax time.Duration
 	Raft                 raft.Config
+	LimiteLog            int // compacta o log a cada tantas entradas (0: nunca)
 }
 
 type membro struct {
@@ -97,6 +98,8 @@ func (c *Cluster) ligarNo(id int) {
 		panic(err)
 	}
 	loja.Conectar(n)
+	loja.LimiteLog = c.op.LimiteLog
+	n.AoRestaurar(loja.Restaurar)
 	n.AoMudar(func(e raft.Evento) {
 		if e.Papel == raft.Lider {
 			c.registrar(fmt.Sprintf("Nó %d virou líder no termo %d", e.No, e.Termo))
@@ -182,6 +185,24 @@ func (t *transporte) Anexar(para int, p raft.PedidoAnexar) (raft.RespostaAnexar,
 	time.Sleep(d)
 	if _, ok := t.c.alcanca(para, t.de); !ok {
 		return raft.RespostaAnexar{}, ErrInacessivel
+	}
+	return r, nil
+}
+
+func (t *transporte) InstalarFoto(para int, p raft.PedidoFoto) (raft.RespostaFoto, error) {
+	d := t.c.atraso()
+	t.c.mensagem(t.de, para, "foto", d)
+	time.Sleep(d)
+	n, ok := t.c.alcanca(t.de, para)
+	if !ok {
+		return raft.RespostaFoto{}, ErrInacessivel
+	}
+	r := n.TratarInstalarFoto(p)
+	d = t.c.atraso()
+	t.c.mensagem(para, t.de, "ok", d)
+	time.Sleep(d)
+	if _, ok := t.c.alcanca(para, t.de); !ok {
+		return raft.RespostaFoto{}, ErrInacessivel
 	}
 	return r, nil
 }

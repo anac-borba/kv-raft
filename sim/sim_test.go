@@ -167,3 +167,81 @@ func TestLogsIguais(t *testing.T) {
 		}
 	}
 }
+
+// Com a compactação ligada, o log encolhe e um nó que ficou fora recebe a fotografia.
+func TestCompactacaoEFotografia(t *testing.T) {
+	c := Novo(Opcoes{Nos: 3, AtrasoMin: time.Millisecond, AtrasoMax: 5 * time.Millisecond, LimiteLog: 5, Raft: raft.Config{
+		EleicaoMin: 120 * time.Millisecond, EleicaoMax: 240 * time.Millisecond, Batimento: 30 * time.Millisecond, MaxEntradasPorEnvio: 64}})
+	t.Cleanup(c.Encerrar)
+	l := esperarLider(t, c)
+	fora := 1
+	if fora == l {
+		fora = 2
+	}
+	c.Derrubar(fora)
+	for i := 0; i < 40; i++ {
+		put(t, c, fmt.Sprintf("k%d", i), fmt.Sprintf("v%d", i))
+	}
+	for _, s := range c.Situacoes() {
+		if s.ID == c.Lider() && (s.Base == 0 || len(s.Log) > 10) {
+			t.Fatalf("o líder não compactou o log: base %d, %d entradas", s.Base, len(s.Log))
+		}
+	}
+	c.Religar(fora)
+	fim := time.Now().Add(3 * time.Second)
+	for {
+		var dados map[string]string
+		for _, n := range c.Estado().Nos {
+			if n.ID == fora {
+				dados = n.Dados
+			}
+		}
+		if len(dados) == 40 && dados["k39"] == "v39" {
+			break
+		}
+		if time.Now().After(fim) {
+			t.Fatalf("o nó %d voltou com %d chaves", fora, len(dados))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r := get(t, c, "k0"); r.Valor != "v0" {
+		t.Fatalf("get depois da compactação: %+v", r)
+	}
+}
+
+// Uma leitura por ReadIndex não grava nada no log.
+func TestLeituraNaoGravaNoLog(t *testing.T) {
+	c := cluster(t, 3)
+	esperarLider(t, c)
+	put(t, c, "planeta", "Gigante Verde")
+	antes := 0
+	for _, s := range c.Situacoes() {
+		if s.ID == c.Lider() {
+			antes = len(s.Log)
+		}
+	}
+	for i := 0; i < 10; i++ {
+		if r := get(t, c, "planeta"); r.Valor != "Gigante Verde" {
+			t.Fatalf("get = %+v", r)
+		}
+	}
+	for _, s := range c.Situacoes() {
+		if s.ID == c.Lider() && len(s.Log) != antes {
+			t.Fatalf("as leituras gravaram no log: %d -> %d entradas", antes, len(s.Log))
+		}
+	}
+}
+
+// Um líder isolado numa minoria não consegue responder leituras.
+func TestLiderIsoladoNaoLe(t *testing.T) {
+	c := cluster(t, 5)
+	l := esperarLider(t, c)
+	put(t, c, "x", "1")
+	c.Particionar(l)
+	c.mu.Lock()
+	loja := c.membros[l].loja
+	c.mu.Unlock()
+	if _, err := loja.Ler("x", 400*time.Millisecond); err == nil {
+		t.Fatal("o líder isolado respondeu uma leitura sem confirmar a liderança")
+	}
+}

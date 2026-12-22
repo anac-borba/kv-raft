@@ -2,6 +2,12 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## 1.1.0 — 22/12/2026
+
+- Leituras por ReadIndex, sem gravar no log.
+- Compactação do log com fotografias e envio da fotografia a seguidores atrasados.
+- Três testes novos: compactação com um nó fora do ar, leitura que não grava no log e líder isolado que recusa leituras.
+
 ## 1.0.0 — 22/12/2026
 
 Primeira versão estável.

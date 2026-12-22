@@ -53,6 +53,11 @@ func (t *transporteHTTP) Anexar(para int, p raft.PedidoAnexar) (r raft.RespostaA
 	return
 }
 
+func (t *transporteHTTP) InstalarFoto(para int, p raft.PedidoFoto) (r raft.RespostaFoto, err error) {
+	err = t.chamar(para, "/raft/foto", p, &r)
+	return
+}
+
 func main() {
 	id := flag.Int("id", 1, "identificador deste nó (inteiro a partir de 1)")
 	addr := flag.String("addr", ":8001", "endereço HTTP deste nó")
@@ -83,6 +88,8 @@ func main() {
 		log.Fatal(err)
 	}
 	loja.Conectar(no)
+	loja.LimiteLog = 1000
+	no.AoRestaurar(loja.Restaurar)
 	no.AoMudar(func(e raft.Evento) { log.Printf("nó %d agora é %s no termo %d", e.No, e.Papel, e.Termo) })
 	no.Iniciar()
 
@@ -102,6 +109,14 @@ func main() {
 			return
 		}
 		json.NewEncoder(w).Encode(no.TratarAnexar(p))
+	})
+	mux.HandleFunc("POST /raft/foto", func(w http.ResponseWriter, r *http.Request) {
+		var p raft.PedidoFoto
+		if json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&p) != nil {
+			http.Error(w, "pedido inválido", 400)
+			return
+		}
+		json.NewEncoder(w).Encode(no.TratarInstalarFoto(p))
 	})
 	mux.HandleFunc("GET /estado", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -17,7 +17,8 @@ Banco de dados chave-valor distribuído, com o algoritmo de consenso **Raft** im
 - **Eleição de líder** com tempo de eleição aleatório e a regra de voto que só aceita candidatos com log atualizado (seção 5.4.1 do artigo).
 - **Replicação de log** com recuo rápido em caso de conflito e confirmação por maioria, só para entradas do termo atual (seção 5.4.2), com a entrada no-op que todo líder grava ao assumir.
 - **Persistência** do termo, do voto e do log com gravação atômica (arquivo temporário, `fsync` e renomeação), para que um nó volte de uma queda sem violar a segurança.
-- **Leituras linearizáveis**: leituras também passam pelo log, então nunca devolvem um valor antigo.
+- **Leituras linearizáveis por ReadIndex**: o líder confirma com uma rodada de batimentos que ainda é líder e responde com o estado já aplicado, sem gravar a leitura no log.
+- **Compactação do log com fotografias**: a cada tantas entradas, o estado vira uma fotografia e o log encolhe. Um nó que ficou para trás recebe a fotografia inteira.
 - **Servidor HTTP** (`cmd/kvnode`): cada nó é um processo; escritas enviadas a um seguidor são redirecionadas ao líder.
 
 ## Testes

@@ -17,7 +17,8 @@ A distributed key-value database with the **Raft** consensus algorithm implement
 - **Leader election** with randomized election timeouts and the voting rule that only accepts candidates with an up-to-date log (section 5.4.1 of the paper).
 - **Log replication** with fast backtracking on conflicts and majority commit only for entries from the current term (section 5.4.2), including the no-op entry every leader writes when it takes over.
 - **Persistence** of the term, vote and log with atomic writes (temporary file, `fsync` and rename), so a node can come back from a crash without breaking safety.
-- **Linearizable reads**: reads also go through the log, so they never return a stale value.
+- **Linearizable reads with ReadIndex**: the leader confirms it is still leader with a round of heartbeats and answers from the applied state, without writing the read to the log.
+- **Log compaction with snapshots**: every so many entries, the state becomes a snapshot and the log shrinks. A node that fell behind receives the whole snapshot.
 - **HTTP server** (`cmd/kvnode`): each node is a process, and writes sent to a follower are redirected to the leader.
 
 ## Tests

@@ -38,6 +38,11 @@ type Loja struct {
 	esperas  map[uint64]espera
 	no       *raft.No
 	aplicado uint64
+
+	// LimiteLog: depois de quantas entradas aplicadas desde a última fotografia o log é
+	// compactado. Zero desliga a compactação.
+	LimiteLog  int
+	ultimaFoto uint64
 }
 
 func NovaLoja() *Loja {
@@ -73,11 +78,67 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 			close(e.ch) // outra entrada ocupou este índice: a proposta se perdeu
 		}
 	}
+	if l.LimiteLog > 0 && l.no != nil && indice-l.ultimaFoto >= uint64(l.LimiteLog) {
+		l.ultimaFoto = indice
+		foto, _ := json.Marshal(l.dados)
+		l.no.Compactar(indice, foto)
+	}
+}
+
+// Restaurar troca o mapa pelo de uma fotografia recebida do líder ou guardada em disco.
+func (l *Loja) Restaurar(foto []byte) {
+	dados := map[string]string{}
+	if json.Unmarshal(foto, &dados) != nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.dados = dados
+}
+
+// Ler responde a uma leitura por ReadIndex: confirma a liderança com uma rodada de
+// batimentos, espera a aplicação chegar no índice confirmado e lê o mapa local.
+// Não grava nada no log, mas continua linearizável.
+func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
+	l.mu.Lock()
+	n := l.no
+	l.mu.Unlock()
+	if n == nil {
+		return Resultado{}, ErrNaoLider
+	}
+	fim := time.Now().Add(limite)
+	for {
+		ri, ok := n.LerIndice(time.Until(fim))
+		if ok {
+			for time.Now().Before(fim) {
+				l.mu.Lock()
+				if l.aplicado >= ri {
+					v, existe := l.dados[chave]
+					l.mu.Unlock()
+					return Resultado{Valor: v, Existe: existe}, nil
+				}
+				l.mu.Unlock()
+				time.Sleep(2 * time.Millisecond)
+			}
+			return Resultado{}, ErrTempo
+		}
+		if n.Situacao().Papel != raft.Lider.String() {
+			return Resultado{}, ErrNaoLider
+		}
+		// Líder recém-eleito: espera a entrada vazia do seu termo ser confirmada.
+		if time.Now().After(fim) {
+			return Resultado{}, ErrTempo
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // Executar propõe o comando e espera ele ser confirmado e aplicado.
-// Leituras também passam pelo log, o que as torna linearizáveis.
+// Leituras vão por Ler (ReadIndex), sem passar pelo log.
 func (l *Loja) Executar(c Comando, limite time.Duration) (Resultado, error) {
+	if c.Op == "get" {
+		return l.Ler(c.Chave, limite)
+	}
 	b, _ := json.Marshal(c)
 	l.mu.Lock()
 	n := l.no

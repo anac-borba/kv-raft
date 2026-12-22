@@ -14,4 +14,4 @@ O armazém em arquivo grava em um arquivo temporário, chama `fsync`, renomeia p
 
 ## Consequências
 - Reiniciar um nó recupera exatamente o que ele tinha prometido.
-- Regravar o estado inteiro a cada mudança é simples, mas lento para logs grandes. Compactação com snapshots fica como melhoria futura.
+- Regravar o estado inteiro a cada mudança é simples, mas fica lento com logs grandes. A compactação da [decisão 7](0007-fotografias.md) mantém o log curto.

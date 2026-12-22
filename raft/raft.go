@@ -42,6 +42,18 @@ type PedidoAnexar struct {
 	Entradas                                          []Entrada
 }
 
+// PedidoFoto leva uma fotografia (snapshot) do estado a um seguidor que ficou para trás
+// de onde o log do líder já foi compactado (seção 7 do artigo).
+type PedidoFoto struct {
+	Termo, IndiceFoto, TermoFoto uint64
+	Lider                        int
+	Dados                        []byte
+}
+
+type RespostaFoto struct {
+	Termo uint64
+}
+
 type RespostaAnexar struct {
 	Termo   uint64
 	Sucesso bool
@@ -53,6 +65,7 @@ type RespostaAnexar struct {
 type Transporte interface {
 	PedirVoto(para int, p PedidoVoto) (RespostaVoto, error)
 	Anexar(para int, p PedidoAnexar) (RespostaAnexar, error)
+	InstalarFoto(para int, p PedidoFoto) (RespostaFoto, error)
 }
 
 type Config struct {
@@ -81,7 +94,9 @@ type No struct {
 	// Estado durável.
 	termo   uint64
 	votouEm int       // -1 = ninguém
-	log     []Entrada // log[0] é uma sentinela de termo 0; índices começam em 1
+	log     []Entrada // log[0] é uma sentinela com o termo de base; log[i] tem o índice base+i
+	base    uint64    // índice da última entrada já incluída na fotografia
+	foto    []byte    // fotografia do estado até base
 
 	// Estado volátil.
 	papel           Papel
@@ -97,6 +112,9 @@ type No struct {
 	parar        chan struct{}
 	parado       bool
 	aoMudar      func(Evento)
+	restaurar    func([]byte)
+	fotoPendente []byte // fotografia recebida que o laço de aplicação ainda vai restaurar
+	indicePend   uint64
 }
 
 // Evento descreve uma mudança de papel ou de termo, para registro e visualização.
@@ -117,14 +135,21 @@ func Novo(id int, pares []int, t Transporte, a Armazem, aplicar Aplicar, cfg Con
 	n := &No{
 		id: id, pares: pares, transporte: t, armazem: a, aplicar: aplicar, cfg: cfg,
 		aleat: rand.New(rand.NewSource(time.Now().UnixNano() + int64(id)*7919)),
-		termo: ed.Termo, votouEm: ed.VotouEm, log: log,
+		termo: ed.Termo, votouEm: ed.VotouEm, log: log, base: ed.Base, foto: ed.Foto,
 		lider: -1, sinalAplicar: make(chan struct{}, 1), parar: make(chan struct{}),
+	}
+	n.commit, n.aplicado = ed.Base, ed.Base
+	if ed.Base > 0 && len(ed.Foto) > 0 {
+		n.fotoPendente, n.indicePend, n.aplicado = ed.Foto, ed.Base, 0
 	}
 	return n, nil
 }
 
 // AoMudar registra uma função chamada quando o nó muda de papel ou de termo.
 func (n *No) AoMudar(f func(Evento)) { n.mu.Lock(); n.aoMudar = f; n.mu.Unlock() }
+
+// AoRestaurar registra a função que troca o estado da aplicação pelo de uma fotografia.
+func (n *No) AoRestaurar(f func([]byte)) { n.mu.Lock(); n.restaurar = f; n.mu.Unlock() }
 
 func (n *No) Iniciar() {
 	n.mu.Lock()
@@ -133,6 +158,7 @@ func (n *No) Iniciar() {
 	n.mu.Unlock()
 	go n.relogio()
 	go n.laçoAplicar()
+	n.avisarAplicar() // restaura a fotografia guardada, se houver
 }
 
 func (n *No) Parar() {
@@ -188,8 +214,9 @@ func (n *No) relogio() {
 	}
 }
 
-func (n *No) ultimoIndice() uint64 { return uint64(len(n.log) - 1) }
-func (n *No) maioria() int         { return (len(n.pares)+1)/2 + 1 }
+func (n *No) ultimoIndice() uint64    { return n.base + uint64(len(n.log)-1) }
+func (n *No) termoEm(i uint64) uint64 { return n.log[i-n.base].Termo }
+func (n *No) maioria() int            { return (len(n.pares)+1)/2 + 1 }
 
 func (n *No) virarSeguidor(termo uint64) {
 	mudou := n.papel != Seguidor || termo != n.termo
@@ -221,7 +248,7 @@ func (n *No) iniciarEleicao() {
 	n.sortearPrazo()
 	n.notificar()
 
-	pedido := PedidoVoto{Termo: n.termo, Candidato: n.id, UltimoIndice: n.ultimoIndice(), UltimoTermo: n.log[n.ultimoIndice()].Termo}
+	pedido := PedidoVoto{Termo: n.termo, Candidato: n.id, UltimoIndice: n.ultimoIndice(), UltimoTermo: n.termoEm(n.ultimoIndice())}
 	votos := 1
 	if votos >= n.maioria() { // cluster de um nó só
 		n.virarLider()
@@ -287,13 +314,20 @@ func (n *No) replicar(p int) {
 	if prox < 1 {
 		prox = 1
 	}
+	if prox <= n.base {
+		// O que o seguidor precisa já foi compactado: manda a fotografia inteira.
+		pf := PedidoFoto{Termo: n.termo, Lider: n.id, IndiceFoto: n.base, TermoFoto: n.log[0].Termo, Dados: n.foto}
+		n.mu.Unlock()
+		n.enviarFoto(p, pf)
+		return
+	}
 	ant := prox - 1
-	fim := uint64(len(n.log))
+	fim := n.ultimoIndice() + 1
 	if lim := prox + uint64(n.cfg.MaxEntradasPorEnvio); lim < fim {
 		fim = lim
 	}
-	entradas := append([]Entrada(nil), n.log[prox:fim]...)
-	pedido := PedidoAnexar{Termo: n.termo, Lider: n.id, IndiceAnterior: ant, TermoAnterior: n.log[ant].Termo, Entradas: entradas, CommitLider: n.commit}
+	entradas := append([]Entrada(nil), n.log[prox-n.base:fim-n.base]...)
+	pedido := PedidoAnexar{Termo: n.termo, Lider: n.id, IndiceAnterior: ant, TermoAnterior: n.termoEm(ant), Entradas: entradas, CommitLider: n.commit}
 	n.mu.Unlock()
 
 	r, err := n.transporte.Anexar(p, pedido)
@@ -329,10 +363,34 @@ func (n *No) replicar(p int) {
 	go n.replicar(p)
 }
 
+func (n *No) enviarFoto(p int, pf PedidoFoto) {
+	r, err := n.transporte.InstalarFoto(p, pf)
+	if err != nil {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if r.Termo > n.termo {
+		n.virarSeguidor(r.Termo)
+		return
+	}
+	if n.papel != Lider || n.termo != pf.Termo {
+		return
+	}
+	if pf.IndiceFoto > n.casado[p] {
+		n.casado[p] = pf.IndiceFoto
+	}
+	n.proximo[p] = n.casado[p] + 1
+	n.avancarCommit()
+	if n.proximo[p] <= n.ultimoIndice() {
+		go n.replicar(p)
+	}
+}
+
 // Uma entrada do termo atual está confirmada quando a maioria a tem (seção 5.4.2).
 func (n *No) avancarCommit() {
 	for i := n.ultimoIndice(); i > n.commit; i-- {
-		if n.log[i].Termo != n.termo {
+		if n.termoEm(i) != n.termo {
 			break
 		}
 		cont := 0
@@ -364,7 +422,7 @@ func (n *No) TratarPedidoVoto(p PedidoVoto) RespostaVoto {
 		return RespostaVoto{Termo: n.termo}
 	}
 	// Só vota em quem tem um log pelo menos tão atualizado quanto o seu (seção 5.4.1).
-	ultTermo := n.log[n.ultimoIndice()].Termo
+	ultTermo := n.termoEm(n.ultimoIndice())
 	atualizado := p.UltimoTermo > ultTermo || (p.UltimoTermo == ultTermo && p.UltimoIndice >= n.ultimoIndice())
 	if (n.votouEm == -1 || n.votouEm == p.Candidato) && atualizado {
 		n.votouEm = p.Candidato
@@ -390,9 +448,22 @@ func (n *No) TratarAnexar(p PedidoAnexar) RespostaAnexar {
 	if p.IndiceAnterior > n.ultimoIndice() {
 		return RespostaAnexar{Termo: n.termo, IndiceConflito: n.ultimoIndice() + 1}
 	}
-	if t := n.log[p.IndiceAnterior].Termo; t != p.TermoAnterior {
+	fimEnviado := p.IndiceAnterior + uint64(len(p.Entradas))
+	if p.IndiceAnterior < n.base {
+		// O começo do pedido já está na fotografia, que só guarda entradas confirmadas.
+		pular := n.base - p.IndiceAnterior
+		if pular > uint64(len(p.Entradas)) {
+			pular = uint64(len(p.Entradas))
+		}
+		p.Entradas, p.IndiceAnterior = p.Entradas[pular:], p.IndiceAnterior+pular
+		if p.IndiceAnterior < n.base {
+			p.IndiceAnterior = n.base
+		}
+		p.TermoAnterior = n.termoEm(p.IndiceAnterior)
+	}
+	if t := n.termoEm(p.IndiceAnterior); t != p.TermoAnterior {
 		i := p.IndiceAnterior
-		for i > 1 && n.log[i-1].Termo == t {
+		for i > n.base+1 && n.termoEm(i-1) == t {
 			i--
 		}
 		return RespostaAnexar{Termo: n.termo, IndiceConflito: i}
@@ -401,10 +472,10 @@ func (n *No) TratarAnexar(p PedidoAnexar) RespostaAnexar {
 	for i, e := range p.Entradas {
 		idx := p.IndiceAnterior + 1 + uint64(i)
 		if idx <= n.ultimoIndice() {
-			if n.log[idx].Termo == e.Termo {
+			if n.termoEm(idx) == e.Termo {
 				continue
 			}
-			n.log = n.log[:idx] // conflito: descarta daqui em diante
+			n.log = n.log[:idx-n.base] // conflito: descarta daqui em diante
 		}
 		n.log = append(n.log, p.Entradas[i:]...)
 		mudou = true
@@ -413,11 +484,105 @@ func (n *No) TratarAnexar(p PedidoAnexar) RespostaAnexar {
 	if mudou {
 		n.persistir()
 	}
-	if novo := min(p.CommitLider, p.IndiceAnterior+uint64(len(p.Entradas))); novo > n.commit {
+	if novo := min(p.CommitLider, fimEnviado); novo > n.commit {
 		n.commit = novo
 		n.avisarAplicar()
 	}
 	return RespostaAnexar{Termo: n.termo, Sucesso: true}
+}
+
+func (n *No) TratarInstalarFoto(p PedidoFoto) RespostaFoto {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.parado || p.Termo < n.termo {
+		return RespostaFoto{Termo: n.termo}
+	}
+	if p.Termo > n.termo || n.papel != Seguidor {
+		n.virarSeguidor(p.Termo)
+	}
+	n.lider = p.Lider
+	n.ultimoContato = time.Now()
+	if p.IndiceFoto <= n.base {
+		return RespostaFoto{Termo: n.termo}
+	}
+	// Se o log já tem a última entrada da fotografia, guarda o que vem depois dela.
+	if p.IndiceFoto <= n.ultimoIndice() && n.termoEm(p.IndiceFoto) == p.TermoFoto {
+		n.log = append([]Entrada{{Termo: p.TermoFoto}}, n.log[p.IndiceFoto-n.base+1:]...)
+	} else {
+		n.log = []Entrada{{Termo: p.TermoFoto}}
+	}
+	n.base, n.foto = p.IndiceFoto, p.Dados
+	if p.IndiceFoto > n.commit {
+		n.commit = p.IndiceFoto
+	}
+	n.persistir()
+	if p.IndiceFoto > n.aplicado {
+		n.fotoPendente, n.indicePend = p.Dados, p.IndiceFoto
+		n.avisarAplicar()
+	}
+	return RespostaFoto{Termo: n.termo}
+}
+
+// Compactar troca as entradas até indice (já aplicadas) por uma fotografia do estado.
+// Chamado pela aplicação, com a fotografia do estado logo depois de aplicar indice.
+func (n *No) Compactar(indice uint64, dados []byte) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if indice <= n.base || indice > n.aplicado || indice > n.ultimoIndice() {
+		return
+	}
+	n.log = append([]Entrada{{Termo: n.termoEm(indice)}}, n.log[indice-n.base+1:]...)
+	n.base, n.foto = indice, dados
+	n.persistir()
+}
+
+// LerIndice implementa as leituras por ReadIndex (seção 8): o líder anota o índice
+// confirmado, confirma com uma rodada de batimentos que ainda é líder e devolve esse índice.
+// Quem lê espera a aplicação chegar nele e responde com o estado local, sem gravar no log.
+func (n *No) LerIndice(limite time.Duration) (uint64, bool) {
+	n.mu.Lock()
+	if n.papel != Lider || n.parado || n.termoEm(n.commit) != n.termo {
+		// Sem uma entrada do termo atual confirmada, o líder ainda não sabe até onde vai o commit.
+		n.mu.Unlock()
+		return 0, false
+	}
+	ri, termo := n.commit, n.termo
+	pedido := PedidoAnexar{Termo: termo, Lider: n.id, IndiceAnterior: ri, TermoAnterior: n.termoEm(ri), CommitLider: n.commit}
+	precisa := n.maioria() - 1
+	n.mu.Unlock()
+
+	acks := make(chan bool, len(n.pares))
+	for _, p := range n.pares {
+		go func(p int) {
+			r, err := n.transporte.Anexar(p, pedido)
+			if err == nil && r.Termo > termo {
+				n.mu.Lock()
+				if r.Termo > n.termo {
+					n.virarSeguidor(r.Termo)
+				}
+				n.mu.Unlock()
+			}
+			acks <- err == nil && r.Termo == termo
+		}(p)
+	}
+	prazo := time.After(limite)
+	for confirmados, respostas := 0, 0; confirmados < precisa; {
+		select {
+		case ok := <-acks:
+			respostas++
+			if ok {
+				confirmados++
+			}
+			if respostas == len(n.pares) && confirmados < precisa {
+				return 0, false
+			}
+		case <-prazo:
+			return 0, false
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return ri, n.papel == Lider && n.termo == termo
 }
 
 // ---------- Aplicação ----------
@@ -438,12 +603,24 @@ func (n *No) laçoAplicar() {
 		}
 		for {
 			n.mu.Lock()
+			if n.fotoPendente != nil {
+				dados, ate, restaurar := n.fotoPendente, n.indicePend, n.restaurar
+				n.fotoPendente = nil
+				if ate > n.aplicado {
+					n.aplicado = ate
+				}
+				n.mu.Unlock()
+				if restaurar != nil {
+					restaurar(dados)
+				}
+				continue
+			}
 			if n.aplicado >= n.commit || n.parado {
 				n.mu.Unlock()
 				break
 			}
 			n.aplicado++
-			i, e := n.aplicado, n.log[n.aplicado]
+			i, e := n.aplicado, n.log[n.aplicado-n.base]
 			n.mu.Unlock()
 			if n.aplicar != nil {
 				n.aplicar(i, e.Termo, e.Comando)
@@ -454,7 +631,7 @@ func (n *No) laçoAplicar() {
 
 func (n *No) persistir() {
 	// Erro de disco é fatal para a segurança do Raft: o nó para de participar.
-	if err := n.armazem.Salvar(EstadoDuravel{Termo: n.termo, VotouEm: n.votouEm}, n.log); err != nil {
+	if err := n.armazem.Salvar(EstadoDuravel{Termo: n.termo, VotouEm: n.votouEm, Base: n.base, Foto: n.foto}, n.log); err != nil {
 		if !n.parado {
 			n.parado = true
 			close(n.parar)
@@ -472,6 +649,7 @@ type Situacao struct {
 	Commit   uint64    `json:"commit"`
 	Aplicado uint64    `json:"aplicado"`
 	Log      []Entrada `json:"log"`
+	Base     uint64    `json:"base"` // entradas até aqui foram trocadas pela fotografia
 	Parado   bool      `json:"parado"`
 }
 
@@ -479,7 +657,7 @@ func (n *No) Situacao() Situacao {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return Situacao{ID: n.id, Papel: n.papel.String(), Termo: n.termo, Lider: n.lider, Commit: n.commit, Aplicado: n.aplicado,
-		Log: append([]Entrada(nil), n.log[1:]...), Parado: n.parado}
+		Log: append([]Entrada(nil), n.log[1:]...), Base: n.base, Parado: n.parado}
 }
 
 func (n *No) ID() int { return n.id }

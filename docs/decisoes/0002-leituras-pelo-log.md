@@ -1,6 +1,6 @@
 # 2. Leituras passam pelo log
 
-**Situação:** aceita
+**Situação:** substituída pela [decisão 6](0006-readindex.md)
 
 ## Contexto
 Um líder antigo que ficou isolado pode achar que ainda é líder. Se ele responder leituras direto da memória, pode devolver um valor que a maioria já substituiu.
