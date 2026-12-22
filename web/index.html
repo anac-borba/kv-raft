@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KV Raft · Ana Clara Alcantara</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d0e11;--painel:#15171c;--linha:#262a33;--texto:#e8e6e1;--fraco:#8b8f99;--acento:#e9b44c;--mono:'JetBrains Mono',monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--texto);font:14px/1.5 Inter,system-ui,sans-serif}
+header{display:flex;align-items:baseline;gap:14px;padding:14px 20px;border-bottom:1px solid var(--linha);flex-wrap:wrap}
+header h1{margin:0;font-size:17px;font-weight:600}
+header span{color:var(--fraco);font-size:13px}
+button,input{font:inherit;color:var(--texto);background:#1d2027;border:1px solid var(--linha);border-radius:6px;padding:7px 11px}
+button{cursor:pointer}button:hover{border-color:#3b4150}
+button.primario{background:var(--acento);color:#16130b;border-color:var(--acento);font-weight:600}
+main{display:grid;grid-template-columns:1fr 360px;min-height:calc(100vh - 52px)}
+.palco{padding:16px 20px;min-width:0}
+svg{display:block;width:100%;max-width:640px;margin:0 auto;height:auto}
+#carregando{padding:120px 0;text-align:center;color:var(--fraco)}
+.legenda{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;color:var(--fraco);font-size:12px;margin:4px 0 14px}
+.legenda i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}
+h2{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--fraco);font-weight:600;margin:0 0 10px}
+#logs{max-width:760px;margin:0 auto}
+.linha{display:grid;grid-template-columns:58px 1fr 92px;align-items:center;gap:10px;margin:5px 0;font-size:13px}
+.linha .ent{display:flex;gap:3px;flex-wrap:nowrap;overflow:hidden}
+.linha .ent i{flex:none;width:14px;height:18px;border-radius:3px;font:500 9px/18px var(--mono);text-align:center;color:#111}
+.linha .ent i.pend{background:none!important;border:1.5px solid;color:var(--texto)}
+.linha small{font-family:var(--mono);color:var(--fraco);font-size:11px;text-align:right}
+aside{border-left:1px solid var(--linha);padding:16px 18px 30px;display:flex;flex-direction:column;gap:22px}
+.botoes{display:flex;flex-wrap:wrap;gap:6px}
+.botoes button{font-size:13px;padding:6px 10px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+form input{min-width:0}
+#saida{font-family:var(--mono);font-size:12px;color:var(--fraco);min-height:18px;margin-top:6px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td{padding:5px 6px;border-bottom:1px solid var(--linha)}
+td:first-child{font-family:var(--mono);color:var(--fraco);width:40%}
+#eventos{list-style:none;margin:0;padding:0;font-size:12px;font-family:var(--mono);color:var(--fraco);max-height:240px;overflow:auto}
+#eventos li{padding:3px 0;border-bottom:1px solid #1c1f26}
+.dica{color:var(--fraco);font-size:13px;margin:0}
+@media (max-width:960px){main{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--linha)}}
+</style>
+</head>
+<body>
+<header><h1>KV Raft</h1><span>Banco chave-valor distribuído com consenso Raft, implementado em Go e rodando no navegador via WebAssembly</span></header>
+<main>
+  <section class="palco">
+    <div id="carregando">Carregando o cluster…</div>
+    <svg id="cena" viewBox="0 0 640 460" hidden></svg>
+    <div class="legenda">
+      <span><i style="background:#e9b44c"></i>Líder</span><span><i style="background:#7fa6d9"></i>Candidato</span><span><i style="background:#5b606c"></i>Seguidor</span><span><i style="background:#e0614f"></i>Fora do ar</span>
+      <span>· Mensagens:</span><span><i style="background:#7fa6d9"></i>pedido de voto</span><span><i style="background:#79c07f"></i>voto</span><span><i style="background:#e9b44c"></i>entradas</span><span><i style="background:#6d727e"></i>batimento</span>
+    </div>
+    <div id="logs"><h2>Log de cada nó</h2><div id="linhas"></div>
+      <p class="dica">Cada quadrado é uma entrada do log, com o número e a cor do termo em que foi criada. Contorno vazado = ainda não confirmada pela maioria.</p></div>
+  </section>
+  <aside>
+    <div>
+      <h2>Provoque falhas</h2>
+      <p class="dica" style="margin-bottom:10px">Clique em um nó para derrubá-lo ou religá-lo.</p>
+      <div class="botoes">
+        <button id="bDerrubar">Derrubar o líder</button>
+        <button id="bIsolar">Isolar o líder</button>
+        <button id="bDividir">Dividir a rede 2 | 3</button>
+        <button id="bCurar">Restaurar a rede</button>
+        <button id="bReligar">Religar todos</button>
+      </div>
+    </div>
+    <div>
+      <h2>Cliente</h2>
+      <form id="form"><input id="chave" placeholder="Chave" value="filme" required><input id="valor" placeholder="Valor" value="Solaris"><button class="primario" type="submit">Escrever</button><button type="button" id="bLer">Ler</button></form>
+      <div id="saida"></div>
+    </div>
+    <div><h2>Dados confirmados (visão do líder)</h2><table id="dados"></table></div>
+    <div><h2>Eventos</h2><ul id="eventos"></ul></div>
+  </aside>
+</main>
+<script src="wasm_exec.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
