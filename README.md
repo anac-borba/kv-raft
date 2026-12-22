@@ -1,5 +1,9 @@
 # KV Raft
 
+[![Testes](https://github.com/anac-borba/kv-raft/actions/workflows/testes.yml/badge.svg)](https://github.com/anac-borba/kv-raft/actions/workflows/testes.yml)
+![Cobertura 90%](https://img.shields.io/badge/cobertura-90%25-2ea44f)
+![Go](https://img.shields.io/badge/Go-00ADD8)
+
 *Read in English: [README.en.md](README.en.md)*
 
 Banco de dados chave-valor distribuído, com o algoritmo de consenso **Raft** implementado do zero em Go. Os nós elegem um líder, replicam um log e continuam funcionando quando uma minoria cai ou fica isolada na rede, sem perder nenhuma escrita confirmada.
@@ -51,6 +55,10 @@ curl -L localhost:8002/kv/diretor
 - `sim/`: cluster em memória com rede simulada, usado nos testes e na demonstração
 - `cmd/kvnode/`: servidor HTTP de um nó
 - `cmd/wasm/` e `web/`: demonstração no navegador
+
+## Decisões técnicas
+
+As principais escolhas do projeto, com as alternativas e as consequências, estão em [docs/decisoes](docs/decisoes/README.md).
 
 ## Licença
 

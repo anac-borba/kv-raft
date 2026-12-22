@@ -1,0 +1,9 @@
+# Decisões técnicas
+
+Registro das principais escolhas do projeto, no formato de ADR (Architecture Decision Record): o contexto, o que foi decidido, as alternativas e as consequências.
+
+1. [Raft em vez de Paxos](0001-raft.md)
+2. [Leituras passam pelo log](0002-leituras-pelo-log.md)
+3. [Rede simulada para testar falhas](0003-rede-simulada.md)
+4. [Demonstração com o código real em WebAssembly](0004-webassembly.md)
+5. [Gravação em disco atômica com fsync](0005-gravacao-atomica.md)

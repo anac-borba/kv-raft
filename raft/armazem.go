@@ -77,7 +77,15 @@ func (a *ArmazemArquivo) Salvar(ed EstadoDuravel, log []Entrada) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, a.Caminho)
+	if err := os.Rename(tmp, a.Caminho); err != nil {
+		return err
+	}
+	// Garante que a troca de nome também foi para o disco.
+	if d, err := os.Open(filepath.Dir(a.Caminho)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 func (a *ArmazemArquivo) Carregar() (EstadoDuravel, []Entrada, error) {
