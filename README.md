@@ -6,7 +6,7 @@ Banco de dados chave-valor distribuído, com o algoritmo de consenso **Raft** im
 
 **[Abrir a demonstração](https://anac-borba.github.io/kv-raft/)**: o mesmo código Go, compilado para WebAssembly, roda um cluster de 5 nós no navegador. Dá para derrubar nós, dividir a rede e ver cada mensagem trafegando.
 
-![Demonstração do KV Raft](docs/tela.png)
+![Demonstração do KV Raft](docs/demo.gif)
 
 ## O que está implementado
 
