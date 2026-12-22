@@ -1,5 +1,7 @@
 # KV Raft
 
+*Read in English: [README.en.md](README.en.md)*
+
 Banco de dados chave-valor distribuído, com o algoritmo de consenso **Raft** implementado do zero em Go. Os nós elegem um líder, replicam um log e continuam funcionando quando uma minoria cai ou fica isolada na rede, sem perder nenhuma escrita confirmada.
 
 **[Abrir a demonstração](https://anac-borba.github.io/kv-raft/)**: o mesmo código Go, compilado para WebAssembly, roda um cluster de 5 nós no navegador. Dá para derrubar nós, dividir a rede e ver cada mensagem trafegando.

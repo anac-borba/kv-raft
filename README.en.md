@@ -1,0 +1,57 @@
+# KV Raft
+
+*Leia em português: [README.md](README.md)*
+
+A distributed key-value database with the **Raft** consensus algorithm implemented from scratch in Go. The nodes elect a leader, replicate a log and keep working when a minority crashes or gets cut off from the network, without losing any confirmed write.
+
+**[Open the demo](https://anac-borba.github.io/kv-raft/)** (interface in Portuguese): the same Go code, compiled to WebAssembly, runs a 5-node cluster in the browser. You can take nodes down, split the network and watch every message travel.
+
+![KV Raft demo](docs/tela.png)
+
+## What is implemented
+
+- **Leader election** with randomized election timeouts and the voting rule that only accepts candidates with an up-to-date log (section 5.4.1 of the paper).
+- **Log replication** with fast backtracking on conflicts and majority commit only for entries from the current term (section 5.4.2), including the no-op entry every leader writes when it takes over.
+- **Persistence** of the term, vote and log with atomic writes (temporary file, `fsync` and rename), so a node can come back from a crash without breaking safety.
+- **Linearizable reads**: reads also go through the log, so they never return a stale value.
+- **HTTP server** (`cmd/kvnode`): each node is a process, and writes sent to a follower are redirected to the leader.
+
+## Tests
+
+The tests in [`sim/`](sim) build clusters with a simulated network, random delays, crashes and partitions, and check Raft's guarantees:
+
+| Test | Guarantee |
+| --- | --- |
+| `TestUmLiderPorTermo` | There are never two leaders in the same term |
+| `TestReplicaEmTodos` | Every confirmed write reaches all nodes |
+| `TestQuedaDoLider` | A new leader takes over and nothing confirmed is lost; the returning node receives what it missed |
+| `TestParticaoMinoria` | An isolated minority confirms nothing, and discards what was not confirmed when it returns |
+| `TestLogsIguais` | All logs are identical up to the committed index, even with crashes along the way |
+
+CI runs everything three times with Go's race detector (`-race`).
+
+## Run
+
+```bash
+go test -race ./...
+
+# 3-process cluster
+go run ./cmd/kvnode -id 1 -addr :8001 -pares 2=http://localhost:8002,3=http://localhost:8003
+go run ./cmd/kvnode -id 2 -addr :8002 -pares 1=http://localhost:8001,3=http://localhost:8003
+go run ./cmd/kvnode -id 3 -addr :8003 -pares 1=http://localhost:8001,2=http://localhost:8002
+
+curl -L -X PUT -d "Kubrick" localhost:8001/kv/diretor
+curl -L localhost:8002/kv/diretor
+```
+
+## Structure
+
+- `raft/`: the algorithm (election, replication, persistence)
+- `kv/`: the key-value state machine
+- `sim/`: in-memory cluster with a simulated network, used by the tests and the demo
+- `cmd/kvnode/`: HTTP server for one node
+- `cmd/wasm/` and `web/`: browser demo
+
+## License
+
+MIT
