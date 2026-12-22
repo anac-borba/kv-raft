@@ -4,79 +4,95 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KV Raft · Ana Clara Alcântara</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Unbounded:wght@600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0d0e11;--painel:#15171c;--linha:#262a33;--texto:#e8e6e1;--fraco:#8b8f99;--acento:#e9b44c;--mono:'JetBrains Mono',monospace}
+:root{--bg:#f2f1ee;--tinta:#1d1d22;--fraco:#6b6a72;--cartao:#fff;--lilas:#8f86d9;--lilas-claro:#b9b3e6;--erro:#d4604e;--sombra:0 10px 30px rgba(40,40,60,.08);--mono:'JetBrains Mono',monospace}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--texto);font:14px/1.5 Inter,system-ui,sans-serif}
-header{display:flex;align-items:baseline;gap:14px;padding:14px 20px;border-bottom:1px solid var(--linha);flex-wrap:wrap}
-header h1{margin:0;font-size:17px;font-weight:600}
-header span{color:var(--fraco);font-size:13px}
-button,input{font:inherit;color:var(--texto);background:#1d2027;border:1px solid var(--linha);border-radius:6px;padding:7px 11px}
-button{cursor:pointer}button:hover{border-color:#3b4150}
-button.primario{background:var(--acento);color:#16130b;border-color:var(--acento);font-weight:600}
-main{display:grid;grid-template-columns:1fr 360px;min-height:calc(100vh - 52px)}
-.palco{padding:16px 20px;min-width:0}
-svg{display:block;width:100%;max-width:640px;margin:0 auto;height:auto}
+body{margin:0;background:var(--bg);color:var(--tinta);font:15px/1.5 Inter,system-ui,sans-serif}
+.pagina{max-width:1240px;margin:0 auto;padding:44px 40px 60px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;flex-wrap:wrap}
+h1{font-family:Unbounded,Inter,sans-serif;font-size:46px;line-height:1;margin:0;letter-spacing:-.02em;font-weight:700}
+h1 span{-webkit-text-stroke:1.5px var(--tinta);color:transparent}
+.sub{color:var(--fraco);margin:12px 0 0;font-size:16px;max-width:560px}
+.acoes{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;max-width:520px}
+button{font:inherit;font-size:14px;cursor:pointer;border:0;border-radius:999px;padding:11px 18px;background:var(--cartao);color:var(--tinta);box-shadow:var(--sombra);transition:transform .15s}
+button:hover{transform:translateY(-1px)}
+button.escuro{background:var(--tinta);color:#fff}
 #carregando{padding:120px 0;text-align:center;color:var(--fraco)}
-.legenda{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;color:var(--fraco);font-size:12px;margin:4px 0 14px}
-.legenda i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}
-h2{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--fraco);font-weight:600;margin:0 0 10px}
-#logs{max-width:760px;margin:0 auto}
-.linha{display:grid;grid-template-columns:58px 1fr 92px;align-items:center;gap:10px;margin:5px 0;font-size:13px}
-.linha .ent{display:flex;gap:3px;flex-wrap:nowrap;overflow:hidden}
-.linha .ent i{flex:none;width:14px;height:18px;border-radius:3px;font:500 9px/18px var(--mono);text-align:center;color:#111}
-.linha .ent i.pend{background:none!important;border:1.5px solid;color:var(--texto)}
-.linha small{font-family:var(--mono);color:var(--fraco);font-size:11px;text-align:right}
-aside{border-left:1px solid var(--linha);padding:16px 18px 30px;display:flex;flex-direction:column;gap:22px}
-.botoes{display:flex;flex-wrap:wrap;gap:6px}
-.botoes button{font-size:13px;padding:6px 10px}
-form{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-form input{min-width:0}
-#saida{font-family:var(--mono);font-size:12px;color:var(--fraco);min-height:18px;margin-top:6px}
-table{width:100%;border-collapse:collapse;font-size:13px}
-td{padding:5px 6px;border-bottom:1px solid var(--linha)}
-td:first-child{font-family:var(--mono);color:var(--fraco);width:40%}
-#eventos{list-style:none;margin:0;padding:0;font-size:12px;font-family:var(--mono);color:var(--fraco);max-height:240px;overflow:auto}
-#eventos li{padding:3px 0;border-bottom:1px solid #1c1f26}
-.dica{color:var(--fraco);font-size:13px;margin:0}
-@media (max-width:960px){main{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--linha)}}
+.rede{position:relative;margin:40px 0 0}
+#fios{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.nos{display:grid;grid-template-columns:repeat(5,1fr);gap:22px;position:relative}
+.no{background:var(--cartao);border-radius:20px;padding:20px 20px 18px;box-shadow:var(--sombra);cursor:pointer;transition:transform .2s,background .3s,color .3s;user-select:none;min-width:0}
+.no:hover{transform:translateY(-3px)}
+.no small{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--fraco)}
+.no b{display:block;font-family:Unbounded,Inter,sans-serif;font-size:24px;margin:8px 0 4px;font-weight:600}
+.no .t{font-family:var(--mono);font-size:12px;color:var(--fraco)}
+.no.lider{background:var(--tinta);color:#fff}
+.no.lider small,.no.lider .t{color:#b5b3bd}
+.no.candidato{box-shadow:0 0 0 2px var(--lilas),var(--sombra)}
+.no.caiu{background:none;box-shadow:none;border:2px dashed #c9c7cf;color:#a3a1aa}
+.no.caiu small{color:var(--erro)}
+.no.isolado{box-shadow:0 0 0 2px var(--erro),var(--sombra)}
+.dica{color:var(--fraco);font-size:13px;margin:14px 0 0}
+.cartao{background:var(--cartao);border-radius:20px;padding:24px 26px;box-shadow:var(--sombra)}
+h2{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--fraco);font-weight:600;margin:0 0 14px}
+.fita{margin-top:28px}
+.linha{display:grid;grid-template-columns:56px 1fr 84px;align-items:center;gap:12px;margin:8px 0}
+.linha span{font-size:13px;color:var(--fraco)}
+.linha .ent{display:flex;gap:5px;overflow:hidden}
+.linha .ent i{flex:none;width:26px;height:26px;border-radius:8px;font:500 11px/26px var(--mono);text-align:center;color:#fff;font-style:normal}
+.linha .ent i.pend{background:none!important;border:2px solid;color:var(--tinta);line-height:22px}
+.linha small{font-family:var(--mono);font-size:11px;color:var(--fraco);text-align:right}
+.legenda{color:var(--fraco);font-size:13px;margin:12px 0 0}
+.baixo{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:22px;margin-top:22px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+input{font:inherit;font-size:14px;border:1px solid #e4e2ea;background:#faf9f7;border-radius:12px;padding:10px 12px;min-width:0;color:var(--tinta)}
+form button{box-shadow:none;border:1px solid #e4e2ea}
+#saida{font-family:var(--mono);font-size:12px;color:var(--fraco);margin-top:12px;min-height:18px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:7px 0;border-bottom:1px solid #eeedf1}
+td:first-child{font-family:var(--mono);font-size:12px;color:var(--fraco);width:42%}
+#eventos{list-style:none;margin:0;padding:0;font-size:13px;max-height:220px;overflow:auto}
+#eventos li{padding:6px 0;border-bottom:1px solid #eeedf1}
+#eventos time{font-family:var(--mono);font-size:11px;color:var(--fraco);margin-right:8px}
+footer{margin-top:40px;color:var(--fraco);font-size:13px}
+footer a{color:var(--tinta)}
+@media (max-width:980px){.nos{grid-template-columns:repeat(3,1fr)}.baixo{grid-template-columns:1fr}h1{font-size:36px}}
+@media (max-width:560px){.pagina{padding:28px 18px}.nos{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body>
-<header><h1>KV Raft</h1><span>Banco chave-valor distribuído com consenso Raft, implementado em Go e rodando no navegador via WebAssembly</span></header>
-<main>
-  <section class="palco">
-    <div id="carregando">Carregando o cluster…</div>
-    <svg id="cena" viewBox="0 0 640 460" hidden></svg>
-    <div class="legenda">
-      <span><i style="background:#e9b44c"></i>Líder</span><span><i style="background:#7fa6d9"></i>Candidato</span><span><i style="background:#5b606c"></i>Seguidor</span><span><i style="background:#e0614f"></i>Fora do ar</span>
-      <span>· Mensagens:</span><span><i style="background:#7fa6d9"></i>pedido de voto</span><span><i style="background:#79c07f"></i>voto</span><span><i style="background:#e9b44c"></i>entradas</span><span><i style="background:#6d727e"></i>batimento</span>
+<div class="pagina">
+  <header>
+    <div><h1>KV <span>Raft</span></h1><p class="sub">Cinco nós concordando sobre os mesmos dados, mesmo quando um deles cai. Algoritmo Raft escrito em Go e rodando aqui no navegador via WebAssembly.</p></div>
+    <div class="acoes">
+      <button class="escuro" id="bDerrubar">Derrubar o líder</button>
+      <button id="bIsolar">Isolar o líder</button>
+      <button id="bDividir">Dividir a rede 2 | 3</button>
+      <button id="bCurar">Restaurar a rede</button>
+      <button id="bReligar">Religar todos</button>
     </div>
-    <div id="logs"><h2>Log de cada nó</h2><div id="linhas"></div>
-      <p class="dica">Cada quadrado é uma entrada do log, com o número e a cor do termo em que foi criada. Contorno vazado = ainda não confirmada pela maioria.</p></div>
-  </section>
-  <aside>
-    <div>
-      <h2>Provoque falhas</h2>
-      <p class="dica" style="margin-bottom:10px">Clique em um nó para derrubá-lo ou religá-lo.</p>
-      <div class="botoes">
-        <button id="bDerrubar">Derrubar o líder</button>
-        <button id="bIsolar">Isolar o líder</button>
-        <button id="bDividir">Dividir a rede 2 | 3</button>
-        <button id="bCurar">Restaurar a rede</button>
-        <button id="bReligar">Religar todos</button>
-      </div>
+  </header>
+
+  <div id="carregando">Carregando o cluster…</div>
+  <div id="app" hidden>
+    <div class="rede"><svg id="fios"></svg><div class="nos" id="nos"></div></div>
+    <p class="dica">Clique em um nó para derrubá-lo ou religá-lo. Os pontos que viajam entre os cartões são as mensagens do Raft: pedidos de voto, votos, entradas do log e batimentos.</p>
+
+    <div class="cartao fita"><h2>Log de cada nó</h2><div id="linhas"></div>
+      <p class="legenda">Cada bloco é uma entrada do log, com o número do termo em que foi criada. Bloco vazado: ainda não confirmado pela maioria.</p></div>
+
+    <div class="baixo">
+      <div class="cartao"><h2>Cliente</h2>
+        <form id="form"><input id="chave" placeholder="Chave" value="filme" required><input id="valor" placeholder="Valor" value="Solaris"><button class="escuro" type="submit">Escrever</button><button type="button" id="bLer">Ler</button></form>
+        <div id="saida"></div></div>
+      <div class="cartao"><h2>Dados confirmados</h2><table id="dados"></table></div>
+      <div class="cartao"><h2>Eventos</h2><ul id="eventos"></ul></div>
     </div>
-    <div>
-      <h2>Cliente</h2>
-      <form id="form"><input id="chave" placeholder="Chave" value="filme" required><input id="valor" placeholder="Valor" value="Solaris"><button class="primario" type="submit">Escrever</button><button type="button" id="bLer">Ler</button></form>
-      <div id="saida"></div>
-    </div>
-    <div><h2>Dados confirmados (visão do líder)</h2><table id="dados"></table></div>
-    <div><h2>Eventos</h2><ul id="eventos"></ul></div>
-  </aside>
-</main>
+  </div>
+  <footer>Código e testes em <a href="https://github.com/anac-borba/kv-raft">github.com/anac-borba/kv-raft</a> · Desenvolvido por Ana Clara Alcântara</footer>
+</div>
 <script src="wasm_exec.js"></script>
 <script src="app.js"></script>
 </body>
