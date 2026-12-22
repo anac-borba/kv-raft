@@ -1,0 +1,14 @@
+# Mudanças
+
+Todas as versões do projeto, da mais nova para a mais antiga.
+
+## 1.0.0 — 22/12/2026
+
+Primeira versão estável.
+
+- Raft implementado do zero em Go: eleição de líder, replicação do log, confirmação por maioria do termo atual.
+- Leituras linearizáveis, passando pelo log.
+- Gravação em disco atômica com fsync.
+- Rede simulada para testar quedas e partições; testes rodam com o detector de corrida.
+- Demonstração no navegador com o código real compilado para WebAssembly.
+- Cobertura de 90%.
