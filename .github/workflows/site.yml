@@ -36,7 +36,7 @@ jobs:
           pip install playwright
           python -m playwright install --with-deps chromium
           python scripts/testar_demo.py web
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: web
       - id: deploy
