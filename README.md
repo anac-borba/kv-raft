@@ -14,6 +14,23 @@ Banco de dados chave-valor distribuído, com o algoritmo de consenso **Raft** im
 
 ![Demonstração do KV Raft](docs/demo.gif)
 
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+  cliente["Cliente<br/>HTTP ou demonstração"] -->|"put, del, get"| lider
+  subgraph cluster["Cluster de 5 nós"]
+    lider["Líder"] -->|"anexar entradas, batimentos,<br/>fotografia"| s1["Seguidor"]
+    lider --> s2["Seguidor"]
+    lider --> s3["Seguidor"]
+    lider --> s4["Seguidor"]
+  end
+  lider --> loja["kv.Loja<br/>aplica o log confirmado"]
+  lider --> disco["Armazém<br/>termo, voto, log e fotografia<br/>em gravação atômica"]
+```
+
+Cada nó tem a própria loja e o próprio armazém. Os nós conversam pela mesma interface de transporte: HTTP em `cmd/kvnode` ou a rede simulada de `sim`, usada nos testes e na demonstração.
 ## O que está implementado
 
 - **Eleição de líder** com tempo de eleição aleatório e a regra de voto que só aceita candidatos com log atualizado (seção 5.4.1 do artigo).

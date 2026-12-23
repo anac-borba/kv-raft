@@ -14,6 +14,23 @@ A distributed key-value database with the **Raft** consensus algorithm implement
 
 ![KV Raft demo](docs/demo.gif)
 
+
+## Architecture
+
+```mermaid
+flowchart LR
+  client["Client<br/>HTTP or demo"] -->|"put, del, get"| leader
+  subgraph cluster["5-node cluster"]
+    leader["Leader"] -->|"append entries, heartbeats,<br/>snapshot"| f1["Follower"]
+    leader --> f2["Follower"]
+    leader --> f3["Follower"]
+    leader --> f4["Follower"]
+  end
+  leader --> store["kv.Loja<br/>applies the committed log"]
+  leader --> disk["Storage<br/>term, vote, log and snapshot<br/>written atomically"]
+```
+
+Each node has its own store and storage. Nodes talk through the same transport interface: HTTP in `cmd/kvnode` or the simulated network in `sim`, used by the tests and the demo.
 ## What is implemented
 
 - **Leader election** with randomized election timeouts and the voting rule that only accepts candidates with an up-to-date log (section 5.4.1 of the paper).
