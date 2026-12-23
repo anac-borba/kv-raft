@@ -59,7 +59,8 @@ O CI roda tudo três vezes com o detector de condições de corrida do Go (`-rac
 ```bash
 go test -race ./...
 
-# cluster de 3 processos
+# cluster de 3 processos (o segredo impede que outra máquina da rede finja ser um nó)
+export KVRAFT_SEGREDO=troque-isto
 go run ./cmd/kvnode -id 1 -addr :8001 -pares 2=http://localhost:8002,3=http://localhost:8003
 go run ./cmd/kvnode -id 2 -addr :8002 -pares 1=http://localhost:8001,3=http://localhost:8003
 go run ./cmd/kvnode -id 3 -addr :8003 -pares 1=http://localhost:8001,2=http://localhost:8002

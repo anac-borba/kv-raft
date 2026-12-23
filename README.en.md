@@ -59,7 +59,8 @@ CI runs everything three times with Go's race detector (`-race`).
 ```bash
 go test -race ./...
 
-# 3-process cluster
+# 3-process cluster (the secret stops other machines on the network from posing as a node)
+export KVRAFT_SEGREDO=change-me
 go run ./cmd/kvnode -id 1 -addr :8001 -pares 2=http://localhost:8002,3=http://localhost:8003
 go run ./cmd/kvnode -id 2 -addr :8002 -pares 1=http://localhost:8001,3=http://localhost:8003
 go run ./cmd/kvnode -id 3 -addr :8003 -pares 1=http://localhost:8001,2=http://localhost:8002

@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,6 +26,21 @@ import (
 type transporteHTTP struct {
 	enderecos map[int]string
 	cliente   *http.Client
+	segredo   string // compartilhado entre os nós; vazio desliga a verificação
+}
+
+const cabecalhoSegredo = "X-Cluster-Segredo"
+
+// soDoCluster recusa mensagens Raft de quem não conhece o segredo do cluster.
+// Sem isso, qualquer máquina na rede poderia pedir votos ou anexar entradas falsas.
+func soDoCluster(segredo string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if segredo != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(cabecalhoSegredo)), []byte(segredo)) != 1 {
+			http.Error(w, "não autorizado", http.StatusUnauthorized)
+			return
+		}
+		h(w, r)
+	}
 }
 
 func (t *transporteHTTP) chamar(para int, rota string, pedido, resposta any) error {
@@ -32,7 +49,15 @@ func (t *transporteHTTP) chamar(para int, rota string, pedido, resposta any) err
 		return errors.New("par desconhecido")
 	}
 	b, _ := json.Marshal(pedido)
-	r, err := t.cliente.Post(base+rota, "application/json", bytes.NewReader(b))
+	req, err := http.NewRequest(http.MethodPost, base+rota, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if t.segredo != "" {
+		req.Header.Set(cabecalhoSegredo, t.segredo)
+	}
+	r, err := t.cliente.Do(req)
 	if err != nil {
 		return err
 	}
@@ -82,7 +107,11 @@ func main() {
 
 	loja := kv.NovaLoja()
 	armazem := &raft.ArmazemArquivo{Caminho: filepath.Join(*dados, fmt.Sprintf("no%d.json", *id))}
-	t := &transporteHTTP{enderecos: enderecos, cliente: &http.Client{Timeout: 500 * time.Millisecond}}
+	segredo := os.Getenv("KVRAFT_SEGREDO")
+	if segredo == "" {
+		log.Print("aviso: KVRAFT_SEGREDO não definido; as mensagens entre nós não são verificadas")
+	}
+	t := &transporteHTTP{enderecos: enderecos, cliente: &http.Client{Timeout: 500 * time.Millisecond}, segredo: segredo}
 	no, err := raft.Novo(*id, pares, t, armazem, loja.Aplicar, raft.ConfigPadrao())
 	if err != nil {
 		log.Fatal(err)
@@ -94,30 +123,30 @@ func main() {
 	no.Iniciar()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /raft/voto", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /raft/voto", soDoCluster(segredo, func(w http.ResponseWriter, r *http.Request) {
 		var p raft.PedidoVoto
-		if json.NewDecoder(r.Body).Decode(&p) != nil {
+		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&p) != nil {
 			http.Error(w, "pedido inválido", 400)
 			return
 		}
 		json.NewEncoder(w).Encode(no.TratarPedidoVoto(p))
-	})
-	mux.HandleFunc("POST /raft/anexar", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /raft/anexar", soDoCluster(segredo, func(w http.ResponseWriter, r *http.Request) {
 		var p raft.PedidoAnexar
 		if json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&p) != nil {
 			http.Error(w, "pedido inválido", 400)
 			return
 		}
 		json.NewEncoder(w).Encode(no.TratarAnexar(p))
-	})
-	mux.HandleFunc("POST /raft/foto", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /raft/foto", soDoCluster(segredo, func(w http.ResponseWriter, r *http.Request) {
 		var p raft.PedidoFoto
 		if json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&p) != nil {
 			http.Error(w, "pedido inválido", 400)
 			return
 		}
 		json.NewEncoder(w).Encode(no.TratarInstalarFoto(p))
-	})
+	}))
 	mux.HandleFunc("GET /estado", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(no.Situacao())
