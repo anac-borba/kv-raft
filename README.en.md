@@ -38,6 +38,7 @@ Each node has its own store and storage. Nodes talk through the same transport i
 - **Persistence** of the term, vote and log with atomic writes (temporary file, `fsync` and rename), so a node can come back from a crash without breaking safety.
 - **Linearizable reads with ReadIndex**: the leader confirms it is still leader with a round of heartbeats and answers from the applied state, without writing the read to the log.
 - **Log compaction with snapshots**: every so many entries, the state becomes a snapshot and the log shrinks. A node that fell behind receives the whole snapshot.
+- **No duplicate requests**: each request carries a client id and a sequence number. If the client retries after a timeout and the request was already in the log, the copy is ignored. The request table is saved in the snapshot.
 - **HTTP server** (`cmd/kvnode`): each node is a process, and writes sent to a follower are redirected to the leader.
 
 ## Tests
@@ -53,6 +54,20 @@ The tests in [`sim/`](sim) build clusters with a simulated network, random delay
 | `TestLogsIguais` | All logs are identical up to the committed index, even with crashes along the way |
 
 CI runs everything three times with Go's race detector (`-race`).
+
+### Consistency check
+
+The tests above check specific cases. To check the whole guarantee, [`lin/`](lin) has a **linearizability** checker, using the Wing and Gong algorithm with Lowe's state cache, the same approach as Porcupine and Knossos.
+
+`TestLinearizavelComFalhas` runs 5 concurrent clients for 6 seconds while a "nemesis" isolates the leader in a partition, crashes nodes and heals the network. Each client records when it asked, when it got an answer and what it got. At the end, the checker looks for a single order of the roughly 3,000 operations that explains every answer. If there is none, the test fails and names the key.
+
+To make sure the test catches real bugs, I broke the code on purpose: with reads that skip the leadership check, the test failed in every run. With the correct code, it passes.
+
+## Performance
+
+![Throughput and latency](docs/bench.png)
+
+On the simulated cluster, with 1 to 5 ms of delay per message, 3 nodes reach about **5,300 writes and 10,400 reads per second** with 64 clients. Reads scale better because ReadIndex writes nothing to the log. Writes slow down with 5 nodes, because each one waits for 3 nodes instead of 2. To reproduce: `go run ./cmd/bench`.
 
 ## Run
 
@@ -73,6 +88,8 @@ curl -L localhost:8002/kv/diretor
 
 - `raft/`: the algorithm (election, replication, persistence)
 - `kv/`: the key-value state machine
+- `lin/`: the linearizability checker
+- `cmd/bench/`: the throughput and latency benchmark
 - `sim/`: in-memory cluster with a simulated network, used by the tests and the demo
 - `cmd/kvnode/`: HTTP server for one node
 - `cmd/wasm/` and `web/`: browser demo

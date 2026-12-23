@@ -20,6 +20,24 @@ type Comando struct {
 	Op    string `json:"op"` // "put", "del" ou "get"
 	Chave string `json:"chave"`
 	Valor string `json:"valor,omitempty"`
+	// Cliente e Seq identificam o pedido. Quando um cliente tenta de novo depois de um
+	// tempo esgotado, o comando pode já ter entrado no log; com o mesmo (Cliente, Seq)
+	// a segunda cópia é ignorada e o pedido só tem efeito uma vez.
+	Cliente string `json:"cliente,omitempty"`
+	Seq     uint64 `json:"seq,omitempty"`
+}
+
+// ultimoPedido guarda o último pedido aplicado de cada cliente e a resposta dada.
+type ultimoPedido struct {
+	Seq uint64    `json:"seq"`
+	Res Resultado `json:"res"`
+}
+
+// foto é o que vai para a fotografia: os dados e a tabela de pedidos já aplicados,
+// sem a qual um nó restaurado aplicaria de novo um pedido repetido.
+type foto struct {
+	Dados    map[string]string       `json:"dados"`
+	Clientes map[string]ultimoPedido `json:"clientes"`
 }
 
 type Resultado struct {
@@ -35,6 +53,7 @@ type espera struct {
 type Loja struct {
 	mu       sync.Mutex
 	dados    map[string]string
+	clientes map[string]ultimoPedido
 	esperas  map[uint64]espera
 	no       *raft.No
 	aplicado uint64
@@ -46,7 +65,7 @@ type Loja struct {
 }
 
 func NovaLoja() *Loja {
-	return &Loja{dados: map[string]string{}, esperas: map[uint64]espera{}}
+	return &Loja{dados: map[string]string{}, clientes: map[string]ultimoPedido{}, esperas: map[uint64]espera{}}
 }
 
 func (l *Loja) Conectar(n *raft.No) { l.mu.Lock(); l.no = n; l.mu.Unlock() }
@@ -59,6 +78,11 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 	var res Resultado
 	var c Comando
 	if len(cmd) > 0 && json.Unmarshal(cmd, &c) == nil {
+		if u, ok := l.clientes[c.Cliente]; c.Cliente != "" && ok && c.Seq <= u.Seq {
+			// Pedido repetido: devolve a resposta da primeira vez sem mexer nos dados.
+			res = u.Res
+			goto responder
+		}
 		switch c.Op {
 		case "put":
 			l.dados[c.Chave] = c.Valor
@@ -69,7 +93,11 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 		case "get":
 			res.Valor, res.Existe = l.dados[c.Chave]
 		}
+		if c.Cliente != "" {
+			l.clientes[c.Cliente] = ultimoPedido{Seq: c.Seq, Res: res}
+		}
 	}
+responder:
 	if e, ok := l.esperas[indice]; ok {
 		delete(l.esperas, indice)
 		if e.termo == termo {
@@ -80,20 +108,27 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 	}
 	if l.LimiteLog > 0 && l.no != nil && indice-l.ultimaFoto >= uint64(l.LimiteLog) {
 		l.ultimaFoto = indice
-		foto, _ := json.Marshal(l.dados)
-		l.no.Compactar(indice, foto)
+		f, _ := json.Marshal(foto{Dados: l.dados, Clientes: l.clientes})
+		l.no.Compactar(indice, f)
 	}
 }
 
 // Restaurar troca o mapa pelo de uma fotografia recebida do líder ou guardada em disco.
-func (l *Loja) Restaurar(foto []byte) {
-	dados := map[string]string{}
-	if json.Unmarshal(foto, &dados) != nil {
-		return
+func (l *Loja) Restaurar(b []byte) {
+	f := foto{}
+	if json.Unmarshal(b, &f) != nil || f.Dados == nil {
+		// Fotografias antigas guardavam só o mapa.
+		f = foto{Dados: map[string]string{}}
+		if json.Unmarshal(b, &f.Dados) != nil {
+			return
+		}
+	}
+	if f.Clientes == nil {
+		f.Clientes = map[string]ultimoPedido{}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.dados = dados
+	l.dados, l.clientes = f.Dados, f.Clientes
 }
 
 // Ler responde a uma leitura por ReadIndex: confirma a liderança com uma rodada de

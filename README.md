@@ -38,6 +38,7 @@ Cada nó tem a própria loja e o próprio armazém. Os nós conversam pela mesma
 - **Persistência** do termo, do voto e do log com gravação atômica (arquivo temporário, `fsync` e renomeação), para que um nó volte de uma queda sem violar a segurança.
 - **Leituras linearizáveis por ReadIndex**: o líder confirma com uma rodada de batimentos que ainda é líder e responde com o estado já aplicado, sem gravar a leitura no log.
 - **Compactação do log com fotografias**: a cada tantas entradas, o estado vira uma fotografia e o log encolhe. Um nó que ficou para trás recebe a fotografia inteira.
+- **Pedidos sem duplicação**: cada pedido leva o cliente e um número de sequência. Se o cliente tenta de novo depois de um tempo esgotado e o pedido já tinha entrado no log, a cópia é ignorada. A tabela de pedidos vai junto na fotografia.
 - **Servidor HTTP** (`cmd/kvnode`): cada nó é um processo; escritas enviadas a um seguidor são redirecionadas ao líder.
 
 ## Testes
@@ -53,6 +54,20 @@ Os testes de [`sim/`](sim) montam clusters com rede simulada, atraso aleatório,
 | `TestLogsIguais` | Todos os logs são idênticos até o índice confirmado, mesmo com quedas no meio |
 
 O CI roda tudo três vezes com o detector de condições de corrida do Go (`-race`).
+
+### Verificação de consistência
+
+Os testes acima conferem casos específicos. Para conferir a garantia inteira, [`lin/`](lin) traz um verificador de **linearizabilidade**, com o algoritmo de Wing e Gong e a memória de estados de Lowe, o mesmo usado pelo Porcupine e pelo Knossos.
+
+`TestLinearizavelComFalhas` roda 5 clientes ao mesmo tempo durante 6 segundos enquanto um "nêmesis" isola o líder numa partição, derruba nós e conserta a rede. Cada cliente anota quando pediu, quando recebeu e o que recebeu. No fim, o verificador procura uma ordem única das cerca de 3 mil operações que explique todas as respostas. Se não existir, o teste falha e diz em qual chave.
+
+Para saber se o teste pega erro de verdade, quebrei o código de propósito: com leituras que não confirmam a liderança, o teste falhou em todas as rodadas. Com o código certo, passa.
+
+## Desempenho
+
+![Vazão e latência](docs/bench.png)
+
+No cluster simulado, com 1 a 5 ms de atraso por mensagem, 3 nós chegam a cerca de **5.300 escritas e 10.400 leituras por segundo** com 64 clientes. As leituras escalam melhor porque o ReadIndex não grava nada no log. As escritas ficam mais lentas com 5 nós, porque cada uma espera a resposta de 3 nós em vez de 2. Para repetir: `go run ./cmd/bench`.
 
 ## Rodar
 
@@ -73,6 +88,8 @@ curl -L localhost:8002/kv/diretor
 
 - `raft/`: o algoritmo (eleição, replicação, persistência)
 - `kv/`: a máquina de estados chave-valor
+- `lin/`: o verificador de linearizabilidade
+- `cmd/bench/`: a medição de vazão e latência
 - `sim/`: cluster em memória com rede simulada, usado nos testes e na demonstração
 - `cmd/kvnode/`: servidor HTTP de um nó
 - `cmd/wasm/` e `web/`: demonstração no navegador

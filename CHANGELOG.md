@@ -2,6 +2,12 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## 1.2.0 — 22/12/2026
+
+- Verificador de linearizabilidade (`lin/`) e teste com clientes concorrentes, partições e quedas.
+- Pedidos com cliente e número de sequência: tentativas repetidas não são aplicadas duas vezes.
+- Medição de vazão e latência (`cmd/bench`) com gráfico no README.
+
 ## 1.1.0 — 22/12/2026
 
 - Leituras por ReadIndex, sem gravar no log.
