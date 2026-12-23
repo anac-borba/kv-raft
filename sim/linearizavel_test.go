@@ -11,9 +11,6 @@ import (
 	"github.com/anac-borba/kv-raft/lin"
 )
 
-// TestLinearizavelComFalhas roda clientes concorrentes enquanto nós caem, voltam e a
-// rede se parte, grava o que cada cliente viu e confere com lin.Verificar que existe
-// uma ordem única que explica todas as respostas.
 func TestLinearizavelComFalhas(t *testing.T) {
 	if testing.Short() {
 		t.Skip("teste longo")
@@ -36,7 +33,7 @@ func TestLinearizavelComFalhas(t *testing.T) {
 		go func(cli int) {
 			defer wg.Done()
 			aleat := rand.New(rand.NewSource(int64(cli)))
-			conhecido := 0 // como um cliente real: guarda quem achou que era o líder
+			conhecido := 0
 			for seq := uint64(1); ; seq++ {
 				select {
 				case <-parar:
@@ -45,8 +42,7 @@ func TestLinearizavelComFalhas(t *testing.T) {
 				}
 				chave := chaves[aleat.Intn(len(chaves))]
 				cmd := kv.Comando{Chave: chave, Cliente: fmt.Sprint("c", cli), Seq: seq}
-				// Os clientes 4 e 5 só leem, com uma pausa entre pedidos: ficam presos a um
-				// líder antigo durante a partição inteira, se ele continuar respondendo.
+
 				leitor := cli >= 4
 				if leitor {
 					time.Sleep(5 * time.Millisecond)
@@ -64,7 +60,7 @@ func TestLinearizavelComFalhas(t *testing.T) {
 				op.Fim = agora()
 				if err != nil {
 					if cmd.Op == "get" {
-						continue // leitura sem resposta não diz nada
+						continue
 					}
 					op.Fim, op.SemResposta = lin.Pendente, true
 				} else {
@@ -80,7 +76,6 @@ func TestLinearizavelComFalhas(t *testing.T) {
 		}(cli)
 	}
 
-	// O "nêmesis": a cada 600 ms isola o líder numa partição, derruba um nó ou conserta tudo.
 	aleat := rand.New(rand.NewSource(42))
 	falhas := 0
 	for time.Since(inicio) < duracao {
@@ -89,8 +84,7 @@ func TestLinearizavelComFalhas(t *testing.T) {
 		case 0:
 			c.Derrubar(1 + aleat.Intn(5))
 		case 1:
-			// Isolar o líder atual é o caso mais difícil: ele pode continuar achando
-			// que manda enquanto a maioria elege outro.
+
 			if l := c.Lider(); l != 0 {
 				c.Particionar(l, 1+aleat.Intn(5))
 			}
@@ -127,9 +121,6 @@ func TestLinearizavelComFalhas(t *testing.T) {
 	}
 }
 
-// executarComo manda o pedido ao nó que o cliente acha que é o líder e só troca de nó
-// quando ele recusa. Assim um líder antigo isolado numa partição ainda recebe pedidos,
-// que é exatamente o caso em que uma leitura sem ReadIndex devolveria dado velho.
 func executarComo(c *Cluster, conhecido *int, cmd kv.Comando, limite time.Duration) (kv.Resultado, error) {
 	fim := time.Now().Add(limite)
 	var ultimo error = kv.ErrNaoLider

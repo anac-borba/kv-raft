@@ -1,7 +1,6 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const NS = 'http://www.w3.org/2000/svg';
-  // Cores das mensagens no tom do site.
   const CORES = {
     claro: { voto: '#8f86d9', votou: '#5aa06a', negado: '#d4604e', anexar: '#1d1d22', batimento: '#b9b3e6', ok: '#cfcbe6' },
     escuro: { voto: '#a79ff0', votou: '#7cc48d', negado: '#f08672', anexar: '#ffffff', batimento: '#8d85d6', ok: '#5f5a94' },
@@ -17,7 +16,6 @@
   const corTermo = (t) => `hsl(${248 + ((t * 37) % 70)} ${42 + (t % 3) * 8}% ${48 + (t % 4) * 6}%)`;
   let estado = null;
 
-  // ---------- Carregar o Go compilado para WebAssembly ----------
   const go = new Go();
   addEventListener('raft-pronto', () => { $('carregando').hidden = true; $('app').hidden = false; iniciar(); });
   WebAssembly.instantiateStreaming(fetch('raft.wasm'), go.importObject)
@@ -32,7 +30,6 @@
 
   function atualizar() {
     estado = JSON.parse(raft.estado());
-    // Listas vazias chegam do Go como null.
     estado.mensagens = estado.mensagens || [];
     estado.eventos = estado.eventos || [];
     estado.nos.forEach((n) => { n.log = n.log || []; n.dados = n.dados || {}; });
@@ -41,7 +38,6 @@
     desenharLateral();
   }
 
-  // ---------- Cartões dos nós ----------
   function desenharNos() {
     const box = $('nos');
     if (box.children.length !== estado.nos.length) {
@@ -60,7 +56,6 @@
     });
   }
 
-  // ---------- Mensagens viajando entre os cartões ----------
   function centro(id) {
     const el = $('nos').querySelector(`[data-id="${id}"]`), base = $('fios').getBoundingClientRect();
     if (!el) return null;
@@ -76,7 +71,6 @@
       if (p < 0 || p > 1) return;
       const a = centro(m.de), b = centro(m.para);
       if (!a || !b) return;
-      // Arco acima dos cartões: quanto mais longe, mais alto.
       const altura = 26 + Math.abs(b[0] - a[0]) * 0.18;
       const cx = (a[0] + b[0]) / 2, cy = Math.min(a[1], b[1]) - altura;
       const e = 1 - Math.pow(1 - p, 2), t = 1 - e;
@@ -97,7 +91,6 @@
     requestAnimationFrame(animar);
   }
 
-  // ---------- Logs ----------
   function desenharLogs() {
     const max = 28;
     $('linhas').innerHTML = estado.nos.map((no) => {
@@ -122,7 +115,6 @@
   }
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  // ---------- Controles ----------
   const lider = () => estado && estado.lider;
   $('bDerrubar').onclick = () => lider() && raft.derrubar(lider());
   $('bIsolar').onclick = () => lider() && raft.particionar(lider());

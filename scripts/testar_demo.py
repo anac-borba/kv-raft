@@ -11,7 +11,6 @@ import threading
 
 from playwright.sync_api import sync_playwright, expect
 
-
 def servir(pasta):
     class Silencioso(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):
@@ -20,7 +19,6 @@ def servir(pasta):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{srv.server_address[1]}/"
-
 
 def rodar(verificar):
     url = servir(sys.argv[1])
@@ -37,21 +35,17 @@ def rodar(verificar):
         sys.exit("Erros de JavaScript na página:\n" + "\n".join(esperados))
     print("demonstração ok")
 
-
 def verificar(pg, expect):
-    # O cluster em WebAssembly elege um líder, e uma escrita chega aos dados confirmados.
     expect(pg.locator("#app")).to_be_visible(timeout=30000)
     expect(pg.locator("#nos")).to_contain_text("LÍDER", ignore_case=True, timeout=15000)
     pg.fill("#chave", "planeta")
     pg.fill("#valor", "Gigante Verde")
     pg.click("#form button[type=submit]")
     expect(pg.locator("#dados")).to_contain_text("Gigante Verde", timeout=15000)
-    # Derrubar o líder: outro é eleito e o dado continua lá.
     pg.click("#bDerrubar")
     expect(pg.locator("#nos")).to_contain_text("FORA DO AR", ignore_case=True, timeout=10000)
     expect(pg.locator("#nos")).to_contain_text("LÍDER", ignore_case=True, timeout=15000)
     expect(pg.locator("#dados")).to_contain_text("Gigante Verde")
-
 
 if __name__ == "__main__":
     rodar(verificar)

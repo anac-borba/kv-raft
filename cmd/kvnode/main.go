@@ -1,6 +1,3 @@
-// kvnode roda um nó do banco chave-valor como processo próprio, falando Raft por HTTP.
-//
-//	go run ./cmd/kvnode -id 1 -addr :8001 -pares 2=http://localhost:8002,3=http://localhost:8003
 package main
 
 import (
@@ -26,13 +23,11 @@ import (
 type transporteHTTP struct {
 	enderecos map[int]string
 	cliente   *http.Client
-	segredo   string // compartilhado entre os nós; vazio desliga a verificação
+	segredo   string
 }
 
 const cabecalhoSegredo = "X-Cluster-Segredo"
 
-// soDoCluster recusa mensagens Raft de quem não conhece o segredo do cluster.
-// Sem isso, qualquer máquina na rede poderia pedir votos ou anexar entradas falsas.
 func soDoCluster(segredo string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if segredo != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(cabecalhoSegredo)), []byte(segredo)) != 1 {
@@ -167,7 +162,7 @@ func main() {
 		}
 		res, err := loja.Executar(c, 3*time.Second)
 		if errors.Is(err, kv.ErrNaoLider) {
-			// Redireciona para o líder, se este nó souber quem é.
+
 			if l := no.Situacao().Lider; l > 0 && enderecos[l] != "" {
 				http.Redirect(w, r, enderecos[l]+r.URL.Path, http.StatusTemporaryRedirect)
 				return

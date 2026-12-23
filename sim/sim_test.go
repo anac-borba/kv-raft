@@ -46,7 +46,6 @@ func get(t *testing.T, c *Cluster, k string) kv.Resultado {
 	return r
 }
 
-// Nunca pode haver dois líderes no mesmo termo (segurança da eleição).
 func TestUmLiderPorTermo(t *testing.T) {
 	c := cluster(t, 5)
 	esperarLider(t, c)
@@ -81,7 +80,6 @@ func TestReplicaEmTodos(t *testing.T) {
 	}
 }
 
-// O que foi confirmado sobrevive à queda do líder.
 func TestQuedaDoLider(t *testing.T) {
 	c := cluster(t, 5)
 	l := esperarLider(t, c)
@@ -104,7 +102,6 @@ func TestQuedaDoLider(t *testing.T) {
 	}
 }
 
-// Uma minoria isolada não consegue confirmar nada; ao voltar, descarta o que não foi confirmado.
 func TestParticaoMinoria(t *testing.T) {
 	c := cluster(t, 5)
 	l := esperarLider(t, c)
@@ -113,14 +110,14 @@ func TestParticaoMinoria(t *testing.T) {
 		outro = 2
 	}
 	c.Particionar(l, outro)
-	// O antigo líder aceita a proposta, mas não tem maioria para confirmar.
+
 	c.mu.Lock()
 	lojaAntiga := c.membros[l].loja
 	c.mu.Unlock()
 	if _, err := lojaAntiga.Executar(kv.Comando{Op: "put", Chave: "x", Valor: "minoria"}, 400*time.Millisecond); err == nil {
 		t.Fatal("a minoria confirmou uma escrita")
 	}
-	// A maioria elege outro líder e segue funcionando.
+
 	time.Sleep(500 * time.Millisecond)
 	fim := time.Now().Add(3 * time.Second)
 	for {
@@ -140,7 +137,6 @@ func TestParticaoMinoria(t *testing.T) {
 	}
 }
 
-// Todos os nós terminam com logs idênticos até o índice confirmado.
 func TestLogsIguais(t *testing.T) {
 	c := cluster(t, 5)
 	esperarLider(t, c)
@@ -168,7 +164,6 @@ func TestLogsIguais(t *testing.T) {
 	}
 }
 
-// Com a compactação ligada, o log encolhe e um nó que ficou fora recebe a fotografia.
 func TestCompactacaoEFotografia(t *testing.T) {
 	c := Novo(Opcoes{Nos: 3, AtrasoMin: time.Millisecond, AtrasoMax: 5 * time.Millisecond, LimiteLog: 5, Raft: raft.Config{
 		EleicaoMin: 120 * time.Millisecond, EleicaoMax: 240 * time.Millisecond, Batimento: 30 * time.Millisecond, MaxEntradasPorEnvio: 64}})
@@ -209,7 +204,6 @@ func TestCompactacaoEFotografia(t *testing.T) {
 	}
 }
 
-// Uma leitura por ReadIndex não grava nada no log.
 func TestLeituraNaoGravaNoLog(t *testing.T) {
 	c := cluster(t, 3)
 	esperarLider(t, c)
@@ -232,7 +226,6 @@ func TestLeituraNaoGravaNoLog(t *testing.T) {
 	}
 }
 
-// Um líder isolado numa minoria não consegue responder leituras.
 func TestLiderIsoladoNaoLe(t *testing.T) {
 	c := cluster(t, 5)
 	l := esperarLider(t, c)

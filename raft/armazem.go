@@ -8,13 +8,12 @@ import (
 	"sync"
 )
 
-// EstadoDuravel é o que precisa sobreviver a uma queda, junto com o log (figura 2 do artigo).
 type EstadoDuravel struct {
 	Termo   uint64 `json:"termo"`
 	VotouEm int    `json:"votouEm"`
-	Base    uint64 `json:"base,omitempty"`    // índice da última entrada incluída na fotografia
-	Foto    []byte `json:"foto,omitempty"`    // fotografia do estado até Base
-	Membros []int  `json:"membros,omitempty"` // configuração em vigor na fotografia
+	Base    uint64 `json:"base,omitempty"`
+	Foto    []byte `json:"foto,omitempty"`
+	Membros []int  `json:"membros,omitempty"`
 }
 
 type Armazem interface {
@@ -22,7 +21,6 @@ type Armazem interface {
 	Carregar() (EstadoDuravel, []Entrada, error)
 }
 
-// ArmazemMemoria guarda uma cópia em memória: sobrevive a "quedas" simuladas do nó.
 type ArmazemMemoria struct {
 	mu  sync.Mutex
 	ed  EstadoDuravel
@@ -46,8 +44,6 @@ func (a *ArmazemMemoria) Carregar() (EstadoDuravel, []Entrada, error) {
 	return a.ed, append([]Entrada(nil), a.log...), nil
 }
 
-// ArmazemArquivo grava em disco de forma atômica: escreve num arquivo temporário,
-// força a gravação (fsync) e renomeia por cima do anterior.
 type ArmazemArquivo struct {
 	Caminho string
 	mu      sync.Mutex
@@ -83,7 +79,7 @@ func (a *ArmazemArquivo) Salvar(ed EstadoDuravel, log []Entrada) error {
 	if err := os.Rename(tmp, a.Caminho); err != nil {
 		return err
 	}
-	// Garante que a troca de nome também foi para o disco.
+
 	if d, err := os.Open(filepath.Dir(a.Caminho)); err == nil {
 		d.Sync()
 		d.Close()

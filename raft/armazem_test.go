@@ -22,13 +22,12 @@ func TestArmazemArquivoSobreviveReinicio(t *testing.T) {
 	}
 }
 
-// Um nó sozinho se elege e confirma as próprias entradas.
 func TestNoUnico(t *testing.T) {
 	aplicadas := make(chan uint64, 10)
 	n, _ := Novo(1, nil, nil, &ArmazemMemoria{}, func(i, _ uint64, _ []byte) { aplicadas <- i }, ConfigPadrao())
 	n.Iniciar()
 	defer n.Parar()
-	<-aplicadas // no-op do líder
+	<-aplicadas
 	if _, _, ok := n.Propor([]byte("x")); !ok {
 		t.Fatal("nó único não virou líder")
 	}

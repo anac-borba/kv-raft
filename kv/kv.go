@@ -1,4 +1,3 @@
-// Package kv é a máquina de estados: um mapa chave-valor alimentado pelo log do Raft.
 package kv
 
 import (
@@ -17,24 +16,19 @@ var (
 )
 
 type Comando struct {
-	Op    string `json:"op"` // "put", "del" ou "get"
+	Op    string `json:"op"`
 	Chave string `json:"chave"`
 	Valor string `json:"valor,omitempty"`
-	// Cliente e Seq identificam o pedido. Quando um cliente tenta de novo depois de um
-	// tempo esgotado, o comando pode já ter entrado no log; com o mesmo (Cliente, Seq)
-	// a segunda cópia é ignorada e o pedido só tem efeito uma vez.
+
 	Cliente string `json:"cliente,omitempty"`
 	Seq     uint64 `json:"seq,omitempty"`
 }
 
-// ultimoPedido guarda o último pedido aplicado de cada cliente e a resposta dada.
 type ultimoPedido struct {
 	Seq uint64    `json:"seq"`
 	Res Resultado `json:"res"`
 }
 
-// foto é o que vai para a fotografia: os dados e a tabela de pedidos já aplicados,
-// sem a qual um nó restaurado aplicaria de novo um pedido repetido.
 type foto struct {
 	Dados    map[string]string       `json:"dados"`
 	Clientes map[string]ultimoPedido `json:"clientes"`
@@ -58,8 +52,6 @@ type Loja struct {
 	no       *raft.No
 	aplicado uint64
 
-	// LimiteLog: depois de quantas entradas aplicadas desde a última fotografia o log é
-	// compactado. Zero desliga a compactação.
 	LimiteLog  int
 	ultimaFoto uint64
 }
@@ -70,7 +62,6 @@ func NovaLoja() *Loja {
 
 func (l *Loja) Conectar(n *raft.No) { l.mu.Lock(); l.no = n; l.mu.Unlock() }
 
-// Aplicar é passado ao raft.Novo; roda em ordem para cada entrada confirmada.
 func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -79,7 +70,7 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 	var c Comando
 	if len(cmd) > 0 && json.Unmarshal(cmd, &c) == nil {
 		if u, ok := l.clientes[c.Cliente]; c.Cliente != "" && ok && c.Seq <= u.Seq {
-			// Pedido repetido: devolve a resposta da primeira vez sem mexer nos dados.
+
 			res = u.Res
 			goto responder
 		}
@@ -103,7 +94,7 @@ responder:
 		if e.termo == termo {
 			e.ch <- res
 		} else {
-			close(e.ch) // outra entrada ocupou este índice: a proposta se perdeu
+			close(e.ch)
 		}
 	}
 	if l.LimiteLog > 0 && l.no != nil && indice-l.ultimaFoto >= uint64(l.LimiteLog) {
@@ -113,11 +104,10 @@ responder:
 	}
 }
 
-// Restaurar troca o mapa pelo de uma fotografia recebida do líder ou guardada em disco.
 func (l *Loja) Restaurar(b []byte) {
 	f := foto{}
 	if json.Unmarshal(b, &f) != nil || f.Dados == nil {
-		// Fotografias antigas guardavam só o mapa.
+
 		f = foto{Dados: map[string]string{}}
 		if json.Unmarshal(b, &f.Dados) != nil {
 			return
@@ -131,9 +121,6 @@ func (l *Loja) Restaurar(b []byte) {
 	l.dados, l.clientes = f.Dados, f.Clientes
 }
 
-// Ler responde a uma leitura por ReadIndex: confirma a liderança com uma rodada de
-// batimentos, espera a aplicação chegar no índice confirmado e lê o mapa local.
-// Não grava nada no log, mas continua linearizável.
 func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
 	l.mu.Lock()
 	n := l.no
@@ -160,7 +147,7 @@ func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
 		if n.Situacao().Papel != raft.Lider.String() {
 			return Resultado{}, ErrNaoLider
 		}
-		// Líder recém-eleito: espera a entrada vazia do seu termo ser confirmada.
+
 		if time.Now().After(fim) {
 			return Resultado{}, ErrTempo
 		}
@@ -168,8 +155,6 @@ func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
 	}
 }
 
-// Executar propõe o comando e espera ele ser confirmado e aplicado.
-// Leituras vão por Ler (ReadIndex), sem passar pelo log.
 func (l *Loja) Executar(c Comando, limite time.Duration) (Resultado, error) {
 	if c.Op == "get" {
 		return l.Ler(c.Chave, limite)
@@ -181,7 +166,7 @@ func (l *Loja) Executar(c Comando, limite time.Duration) (Resultado, error) {
 	if n == nil {
 		return Resultado{}, ErrNaoLider
 	}
-	// A espera é registrada antes de propor, com a trava, para não perder uma aplicação rápida.
+
 	l.mu.Lock()
 	idx, termo, ok := n.Propor(b)
 	if !ok {
@@ -206,7 +191,6 @@ func (l *Loja) Executar(c Comando, limite time.Duration) (Resultado, error) {
 	}
 }
 
-// Copia devolve o conteúdo atual do mapa (para inspeção).
 func (l *Loja) Copia() map[string]string {
 	l.mu.Lock()
 	defer l.mu.Unlock()

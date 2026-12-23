@@ -1,7 +1,3 @@
-// bench mede vazão e latência do banco no cluster simulado (rede com 1 a 5 ms de atraso),
-// variando o número de nós e de clientes concorrentes. Imprime CSV.
-//
-//	go run ./cmd/bench > docs/bench.csv
 package main
 
 import (

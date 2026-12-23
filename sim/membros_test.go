@@ -12,9 +12,6 @@ import (
 	"github.com/anac-borba/kv-raft/raft"
 )
 
-// TestTrocarTodosOsNos troca o cluster inteiro, um nó por vez, sem parar de escrever:
-// começa com 1, 2 e 3, adiciona 4 e 5, remove 1 e 2 (um deles costuma ser o líder) e
-// confere que nenhuma escrita confirmada se perdeu e que os nós novos têm tudo.
 func TestTrocarTodosOsNos(t *testing.T) {
 	c := cluster(t, 3)
 	esperarLider(t, c)
@@ -48,7 +45,6 @@ func TestTrocarTodosOsNos(t *testing.T) {
 		escrever(10)
 	}
 
-	// Com 1 e 2 fora, a maioria agora é de {3, 4, 5}: derrubar um deles não pode parar o cluster.
 	c.Derrubar(3)
 	escrever(5)
 
@@ -80,7 +76,7 @@ func TestMudancaRecusada(t *testing.T) {
 	n := c.membros[l].no
 	seguidor := c.membros[l%3+1].no
 	c.mu.Unlock()
-	time.Sleep(200 * time.Millisecond) // deixa o no-op do termo ser confirmado
+	time.Sleep(200 * time.Millisecond)
 	casos := []struct {
 		no        *raft.No
 		adic, rem int
@@ -98,8 +94,6 @@ func TestMudancaRecusada(t *testing.T) {
 	}
 }
 
-// TestLinearizavelTrocandoNos: clientes leem e escrevem sem parar enquanto o cluster
-// troca 1 e 2 por 4 e 5 e o líder é isolado no meio. O histórico tem que ser linearizável.
 func TestLinearizavelTrocandoNos(t *testing.T) {
 	if testing.Short() {
 		t.Skip("teste longo")

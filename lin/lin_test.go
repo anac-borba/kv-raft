@@ -3,7 +3,7 @@ package lin
 import "testing"
 
 func TestLinearizavel(t *testing.T) {
-	// A escreve 1; B lê enquanto a escrita acontece (pode ver 0 ou 1); C lê depois e vê 1.
+
 	h := []Op{
 		{Cliente: 1, Inicio: 0, Fim: 10, Tipo: "put", Chave: "x", Valor: "1"},
 		{Cliente: 2, Inicio: 5, Fim: 6, Tipo: "get", Chave: "x"},
@@ -15,7 +15,7 @@ func TestLinearizavel(t *testing.T) {
 }
 
 func TestLeituraVelha(t *testing.T) {
-	// A escrita de 2 terminou antes da leitura começar, mas a leitura ainda viu 1.
+
 	h := []Op{
 		{Cliente: 1, Inicio: 0, Fim: 1, Tipo: "put", Chave: "x", Valor: "1"},
 		{Cliente: 1, Inicio: 2, Fim: 3, Tipo: "put", Chave: "x", Valor: "2"},
@@ -27,7 +27,7 @@ func TestLeituraVelha(t *testing.T) {
 }
 
 func TestValorQueVoltou(t *testing.T) {
-	// O valor 1 aparece, some (2) e volta: uma escrita repetida aplicada duas vezes.
+
 	h := []Op{
 		{Cliente: 1, Inicio: 0, Fim: 100, Tipo: "put", Chave: "x", Valor: "1"},
 		{Cliente: 2, Inicio: 1, Fim: 2, Tipo: "put", Chave: "x", Valor: "2"},
@@ -41,7 +41,7 @@ func TestValorQueVoltou(t *testing.T) {
 }
 
 func TestEscritaSemResposta(t *testing.T) {
-	// A escrita deu tempo esgotado: pode ter acontecido bem depois, ou nunca.
+
 	h := []Op{
 		{Cliente: 1, Inicio: 0, Fim: Pendente, Tipo: "put", Chave: "x", Valor: "1", SemResposta: true},
 		{Cliente: 2, Inicio: 50, Fim: 51, Tipo: "get", Chave: "x"},

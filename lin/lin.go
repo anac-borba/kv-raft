@@ -1,13 +1,3 @@
-// Package lin verifica se um histórico de operações num banco chave-valor é
-// linearizável: se existe uma ordem única das operações, compatível com o tempo
-// real (quem terminou antes de outra começar vem antes), em que cada leitura
-// devolve o último valor escrito.
-//
-// O algoritmo é o de Wing e Gong, com a memória de estados de Lowe (o mesmo que o
-// Porcupine e o Knossos usam): tenta linearizar as operações em ordem, volta atrás
-// quando uma escolha não dá certo e lembra das combinações já testadas para não
-// repetir trabalho. Cada chave é verificada sozinha, porque operações em chaves
-// diferentes não interferem umas nas outras.
 package lin
 
 import (
@@ -16,23 +6,18 @@ import (
 	"strings"
 )
 
-// Op é uma operação vista por um cliente: quando ele pediu, quando recebeu a
-// resposta e o que recebeu.
 type Op struct {
 	Cliente int
-	Inicio  int64  // nanossegundos
-	Fim     int64  // nanossegundos; use Pendente quando a resposta nunca chegou
-	Tipo    string // "put", "del" ou "get"
+	Inicio  int64
+	Fim     int64
+	Tipo    string
 	Chave   string
-	Valor   string // put: o valor escrito; get: o valor lido
-	Existe  bool   // get e del: a chave existia?
-	// SemResposta marca uma escrita cujo resultado o cliente não soube (tempo
-	// esgotado). Ela pode ter acontecido em qualquer momento depois do Inicio, ou
-	// nunca; a saída dela não é conferida.
+	Valor   string
+	Existe  bool
+
 	SemResposta bool
 }
 
-// Pendente é o Fim de uma operação que nunca terminou.
 const Pendente = math.MaxInt64
 
 type estado struct {
@@ -40,14 +25,13 @@ type estado struct {
 	existe bool
 }
 
-// passo aplica a operação ao estado e diz se a resposta observada é possível.
 func passo(e estado, o Op) (estado, bool) {
 	switch o.Tipo {
 	case "put":
 		return estado{o.Valor, true}, true
 	case "del":
 		return estado{}, o.SemResposta || o.Existe == e.existe
-	default: // get
+	default:
 		if o.Existe != e.existe {
 			return e, false
 		}
@@ -55,16 +39,14 @@ func passo(e estado, o Op) (estado, bool) {
 	}
 }
 
-// Resultado da verificação.
 type Resultado struct {
 	Ok bool
-	// Chave em que o histórico deixou de ser linearizável (vazia quando Ok).
+
 	Chave string
-	// Operações verificadas.
+
 	Total int
 }
 
-// Verificar confere o histórico inteiro, chave por chave.
 func Verificar(ops []Op) Resultado {
 	porChave := map[string][]Op{}
 	for _, o := range ops {
@@ -83,19 +65,16 @@ func Verificar(ops []Op) Resultado {
 	return Resultado{Ok: true, Total: len(ops)}
 }
 
-// evento é o início ou o fim de uma operação, numa lista ligada em ordem de tempo.
 type evento struct {
 	op        int
 	fim       bool
 	tempo     int64
 	ant, prox *evento
-	par       *evento // o início aponta para o seu fim
+	par       *evento
 }
 
 func verificarChave(ops []Op) bool {
-	// Monta a lista de eventos. Em empate de tempo, inícios vêm antes de fins: duas
-	// operações que se tocam contam como concorrentes, o que é a leitura mais
-	// generosa e evita falso alarme por precisão do relógio.
+
 	evs := make([]*evento, 0, 2*len(ops))
 	for i, o := range ops {
 		ini := &evento{op: i, tempo: o.Inicio}
@@ -127,7 +106,7 @@ func verificarChave(ops []Op) bool {
 			f.prox.ant = f.ant
 		}
 	}
-	// Recoloca na ordem inversa da remoção: os vizinhos guardados continuam válidos.
+
 	recolocar := func(ini *evento) {
 		f := ini.par
 		f.ant.prox = f
@@ -186,8 +165,7 @@ func verificarChave(ops []Op) bool {
 			e = e.prox
 			continue
 		}
-		// Chegou ao fim de uma operação ainda não linearizada (ou ao fim da lista):
-		// a escolha anterior não serve, volta atrás.
+
 		if len(pilha) == 0 {
 			return false
 		}

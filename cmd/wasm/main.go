@@ -1,6 +1,5 @@
 //go:build js && wasm
 
-// Roda o cluster simulado dentro do navegador e expõe controles ao JavaScript.
 package main
 
 import (
@@ -14,7 +13,7 @@ import (
 )
 
 func main() {
-	// Tempos mais lentos que os reais, para dar tempo de ver cada mensagem.
+
 	c := sim.Novo(sim.Opcoes{Nos: 5, AtrasoMin: 260 * time.Millisecond, AtrasoMax: 520 * time.Millisecond, Raft: raft.Config{
 		EleicaoMin: 2200 * time.Millisecond, EleicaoMax: 4200 * time.Millisecond, Batimento: 1100 * time.Millisecond, MaxEntradasPorEnvio: 64}})
 

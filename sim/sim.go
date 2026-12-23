@@ -1,5 +1,3 @@
-// Package sim monta um cluster Raft dentro de um processo, com uma rede simulada
-// que tem atraso, nós que caem e partições. É usado nos testes e na demonstração.
 package sim
 
 import (
@@ -20,7 +18,7 @@ type Opcoes struct {
 	Nos                  int
 	AtrasoMin, AtrasoMax time.Duration
 	Raft                 raft.Config
-	LimiteLog            int // compacta o log a cada tantas entradas (0: nunca)
+	LimiteLog            int
 }
 
 type membro struct {
@@ -28,7 +26,7 @@ type membro struct {
 	loja    *kv.Loja
 	armazem *raft.ArmazemMemoria
 	vivo    bool
-	entrou  bool // criado depois, por AdicionarNo: começa esperando a configuração do líder
+	entrou  bool
 }
 
 type Cluster struct {
@@ -36,19 +34,18 @@ type Cluster struct {
 	op      Opcoes
 	ids     []int
 	membros map[int]*membro
-	grupo   map[int]int // nós em grupos diferentes não se comunicam
+	grupo   map[int]int
 	aleat   *rand.Rand
 	eventos []string
 	envios  int
 	msgs    []Mensagem
 }
 
-// Mensagem em trânsito, para a animação da demonstração.
 type Mensagem struct {
 	De     int    `json:"de"`
 	Para   int    `json:"para"`
 	Tipo   string `json:"tipo"`
-	Inicio int64  `json:"inicio"` // ms desde 1970
+	Inicio int64  `json:"inicio"`
 	Dur    int64  `json:"dur"`
 }
 
@@ -60,7 +57,7 @@ func (c *Cluster) mensagem(de, para int, tipo string, d time.Duration) {
 	}
 	agora := time.Now().UnixMilli()
 	c.msgs = append(c.msgs, Mensagem{de, para, tipo, agora, d.Milliseconds()})
-	// Guarda só as mensagens dos últimos segundos.
+
 	i := 0
 	for i < len(c.msgs) && c.msgs[i].Inicio+c.msgs[i].Dur < agora-1000 {
 		i++
@@ -90,7 +87,6 @@ func (c *Cluster) pares(id int) []int {
 	return p
 }
 
-// ligarNo cria o nó a partir do estado durável guardado: é assim que ele "volta" de uma queda.
 func (c *Cluster) ligarNo(id int) {
 	m := c.membros[id]
 	loja := kv.NovaLoja()
@@ -122,8 +118,6 @@ func (c *Cluster) registrar(s string) {
 		c.eventos = c.eventos[len(c.eventos)-40:]
 	}
 }
-
-// ---------- Rede simulada ----------
 
 func (c *Cluster) atraso() time.Duration {
 	c.mu.Lock()
@@ -210,8 +204,6 @@ func (t *transporte) InstalarFoto(para int, p raft.PedidoFoto) (raft.RespostaFot
 	return r, nil
 }
 
-// ---------- Falhas ----------
-
 func (c *Cluster) Derrubar(id int) {
 	c.mu.Lock()
 	m := c.membros[id]
@@ -238,7 +230,6 @@ func (c *Cluster) Religar(id int) {
 	c.registrar(fmt.Sprintf("Nó %d voltou", id))
 }
 
-// Particionar separa os nós listados do resto do cluster.
 func (c *Cluster) Particionar(isolados ...int) {
 	c.mu.Lock()
 	for _, id := range c.ids {
@@ -260,9 +251,6 @@ func (c *Cluster) Curar() {
 	c.registrar("Rede restaurada")
 }
 
-// ---------- Cliente ----------
-
-// Lider devolve o nó vivo que se considera líder no maior termo (0 se não houver).
 func (c *Cluster) Lider() int {
 	melhor, termo := 0, uint64(0)
 	for _, s := range c.Situacoes() {
@@ -273,7 +261,6 @@ func (c *Cluster) Lider() int {
 	return melhor
 }
 
-// Executar envia o comando ao líder, tentando de novo enquanto a eleição acontece.
 func (c *Cluster) Executar(cmd kv.Comando, limite time.Duration) (kv.Resultado, int, error) {
 	fim := time.Now().Add(limite)
 	var ultimo error = kv.ErrNaoLider
@@ -295,8 +282,6 @@ func (c *Cluster) Executar(cmd kv.Comando, limite time.Duration) (kv.Resultado, 
 	}
 	return kv.Resultado{}, 0, ultimo
 }
-
-// ---------- Inspeção ----------
 
 type Estado struct {
 	Nos       []NoEstado `json:"nos"`
@@ -354,10 +339,6 @@ func (c *Cluster) Encerrar() {
 	}
 }
 
-// ---------- Mudança de membros ----------
-
-// AdicionarNo liga um nó novo, vazio, e pede ao líder para incluí-lo na configuração.
-// Devolve o id do nó quando a mudança foi confirmada.
 func (c *Cluster) AdicionarNo(limite time.Duration) (int, error) {
 	c.mu.Lock()
 	id := 1
@@ -374,8 +355,6 @@ func (c *Cluster) AdicionarNo(limite time.Duration) (int, error) {
 	return id, c.mudar(id, 0, limite)
 }
 
-// RemoverNo pede ao líder para tirar o nó da configuração. O nó continua ligado, mas
-// sem pedir votos nem contar na maioria; pode ser derrubado depois.
 func (c *Cluster) RemoverNo(id int, limite time.Duration) error {
 	return c.mudar(0, id, limite)
 }
@@ -409,7 +388,7 @@ func (c *Cluster) mudar(adicionar, remover int, limite time.Duration) error {
 				return nil
 			}
 			if s.Papel != raft.Lider.String() {
-				break // perdeu a liderança antes de confirmar: tenta de novo com o novo líder
+				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
