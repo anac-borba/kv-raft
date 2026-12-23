@@ -2,7 +2,18 @@
   const $ = (id) => document.getElementById(id);
   const NS = 'http://www.w3.org/2000/svg';
   // Cores das mensagens no tom do site.
-  const COR_MSG = { voto: '#8f86d9', votou: '#5aa06a', negado: '#d4604e', anexar: '#1d1d22', batimento: '#b9b3e6', ok: '#cfcbe6' };
+  const CORES = {
+    claro: { voto: '#8f86d9', votou: '#5aa06a', negado: '#d4604e', anexar: '#1d1d22', batimento: '#b9b3e6', ok: '#cfcbe6' },
+    escuro: { voto: '#a79ff0', votou: '#7cc48d', negado: '#f08672', anexar: '#ffffff', batimento: '#8d85d6', ok: '#5f5a94' },
+  };
+  const raiz = document.documentElement;
+  let COR_MSG = CORES[raiz.dataset.modo === 'escuro' ? 'escuro' : 'claro'];
+  $('modo').onclick = () => {
+    const escuro = raiz.dataset.modo !== 'escuro';
+    if (escuro) raiz.dataset.modo = 'escuro'; else delete raiz.dataset.modo;
+    COR_MSG = CORES[escuro ? 'escuro' : 'claro'];
+    try { localStorage.setItem('modo', escuro ? 'escuro' : 'claro'); } catch { /* sem armazenamento */ }
+  };
   const corTermo = (t) => `hsl(${248 + ((t * 37) % 70)} ${42 + (t % 3) * 8}% ${48 + (t % 4) * 6}%)`;
   let estado = null;
 
