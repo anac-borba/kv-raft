@@ -28,6 +28,7 @@ type membro struct {
 	loja    *kv.Loja
 	armazem *raft.ArmazemMemoria
 	vivo    bool
+	entrou  bool // criado depois, por AdicionarNo: começa esperando a configuração do líder
 }
 
 type Cluster struct {
@@ -93,7 +94,9 @@ func (c *Cluster) pares(id int) []int {
 func (c *Cluster) ligarNo(id int) {
 	m := c.membros[id]
 	loja := kv.NovaLoja()
-	n, err := raft.Novo(id, c.pares(id), &transporte{c: c, de: id}, m.armazem, loja.Aplicar, c.op.Raft)
+	cfg := c.op.Raft
+	cfg.Entrar = m.entrou
+	n, err := raft.Novo(id, c.pares(id), &transporte{c: c, de: id}, m.armazem, loja.Aplicar, cfg)
 	if err != nil {
 		panic(err)
 	}
@@ -349,4 +352,67 @@ func (c *Cluster) Encerrar() {
 	for _, m := range ms {
 		m.no.Parar()
 	}
+}
+
+// ---------- Mudança de membros ----------
+
+// AdicionarNo liga um nó novo, vazio, e pede ao líder para incluí-lo na configuração.
+// Devolve o id do nó quando a mudança foi confirmada.
+func (c *Cluster) AdicionarNo(limite time.Duration) (int, error) {
+	c.mu.Lock()
+	id := 1
+	for _, o := range c.ids {
+		if o >= id {
+			id = o + 1
+		}
+	}
+	c.ids = append(c.ids, id)
+	c.membros[id] = &membro{armazem: &raft.ArmazemMemoria{}, entrou: true}
+	c.mu.Unlock()
+	c.ligarNo(id)
+	c.registrar(fmt.Sprintf("Nó %d ligado, esperando entrar no cluster", id))
+	return id, c.mudar(id, 0, limite)
+}
+
+// RemoverNo pede ao líder para tirar o nó da configuração. O nó continua ligado, mas
+// sem pedir votos nem contar na maioria; pode ser derrubado depois.
+func (c *Cluster) RemoverNo(id int, limite time.Duration) error {
+	return c.mudar(0, id, limite)
+}
+
+func (c *Cluster) mudar(adicionar, remover int, limite time.Duration) error {
+	fim := time.Now().Add(limite)
+	var ultimo error = kv.ErrNaoLider
+	for time.Now().Before(fim) {
+		l := c.Lider()
+		if l == 0 {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		c.mu.Lock()
+		n := c.membros[l].no
+		c.mu.Unlock()
+		idx, err := n.MudarMembros(adicionar, remover)
+		if err != nil {
+			ultimo = err
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		for time.Now().Before(fim) {
+			s := n.Situacao()
+			if s.Commit >= idx {
+				if adicionar != 0 {
+					c.registrar(fmt.Sprintf("Nó %d entrou no cluster", adicionar))
+				} else {
+					c.registrar(fmt.Sprintf("Nó %d saiu do cluster", remover))
+				}
+				return nil
+			}
+			if s.Papel != raft.Lider.String() {
+				break // perdeu a liderança antes de confirmar: tenta de novo com o novo líder
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return fmt.Errorf("mudança de membros não confirmada: %w", ultimo)
 }

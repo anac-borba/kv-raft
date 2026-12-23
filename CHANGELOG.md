@@ -2,6 +2,11 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## 1.3.0 — 23/12/2026
+
+- Mudança de membros com o cluster rodando (um nó por vez): `MudarMembros`, `Config.Entrar` para nós novos e `AdicionarNo`/`RemoverNo` no simulador.
+- Testes que trocam o cluster inteiro sem parar de escrever e conferem a linearizabilidade durante as mudanças.
+
 ## 1.2.0 — 22/12/2026
 
 - Verificador de linearizabilidade (`lin/`) e teste com clientes concorrentes, partições e quedas.

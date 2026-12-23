@@ -12,8 +12,9 @@ import (
 type EstadoDuravel struct {
 	Termo   uint64 `json:"termo"`
 	VotouEm int    `json:"votouEm"`
-	Base    uint64 `json:"base,omitempty"` // índice da última entrada incluída na fotografia
-	Foto    []byte `json:"foto,omitempty"` // fotografia do estado até Base
+	Base    uint64 `json:"base,omitempty"`    // índice da última entrada incluída na fotografia
+	Foto    []byte `json:"foto,omitempty"`    // fotografia do estado até Base
+	Membros []int  `json:"membros,omitempty"` // configuração em vigor na fotografia
 }
 
 type Armazem interface {

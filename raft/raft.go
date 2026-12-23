@@ -3,7 +3,9 @@
 package raft
 
 import (
+	"math"
 	"math/rand"
+	"sort"
 	"sync"
 	"time"
 )
@@ -24,6 +26,9 @@ func (p Papel) String() string {
 type Entrada struct {
 	Termo   uint64 `json:"termo"`
 	Comando []byte `json:"comando,omitempty"`
+	// Membros, quando presente, faz da entrada uma mudança de configuração: a lista
+	// completa de nós do cluster a partir dela (seção 4.1 da tese do Raft).
+	Membros []int `json:"membros,omitempty"`
 }
 
 type PedidoVoto struct {
@@ -48,6 +53,7 @@ type PedidoFoto struct {
 	Termo, IndiceFoto, TermoFoto uint64
 	Lider                        int
 	Dados                        []byte
+	Membros                      []int `json:"membros,omitempty"` // configuração em vigor na fotografia
 }
 
 type RespostaFoto struct {
@@ -72,6 +78,9 @@ type Config struct {
 	EleicaoMin, EleicaoMax time.Duration // intervalo do tempo de eleição aleatório
 	Batimento              time.Duration // intervalo entre batimentos do líder
 	MaxEntradasPorEnvio    int
+	// Entrar indica um nó novo que vai entrar num cluster que já existe: ele começa sem
+	// configuração e não pede votos até o líder mandar uma configuração que o inclua.
+	Entrar bool
 }
 
 func ConfigPadrao() Config {
@@ -82,14 +91,16 @@ func ConfigPadrao() Config {
 type Aplicar func(indice uint64, termo uint64, comando []byte)
 
 type No struct {
-	mu         sync.Mutex
-	id         int
-	pares      []int
-	transporte Transporte
-	armazem    Armazem
-	aplicar    Aplicar
-	cfg        Config
-	aleat      *rand.Rand
+	mu          sync.Mutex
+	id          int
+	pares       []int // os outros membros da configuração atual
+	membros     []int // configuração atual: a última entrada de configuração do log, confirmada ou não
+	membrosFoto []int // configuração em vigor na fotografia (índice base)
+	transporte  Transporte
+	armazem     Armazem
+	aplicar     Aplicar
+	cfg         Config
+	aleat       *rand.Rand
 
 	// Estado durável.
 	termo   uint64
@@ -107,6 +118,7 @@ type No struct {
 	prazoEleicao    time.Duration
 	ultimoBatimento time.Time
 	proximo, casado map[int]uint64
+	inicioTermo     uint64 // índice da entrada no-op com que o líder abriu o termo
 
 	sinalAplicar chan struct{}
 	parar        chan struct{}
@@ -138,6 +150,13 @@ func Novo(id int, pares []int, t Transporte, a Armazem, aplicar Aplicar, cfg Con
 		termo: ed.Termo, votouEm: ed.VotouEm, log: log, base: ed.Base, foto: ed.Foto,
 		lider: -1, sinalAplicar: make(chan struct{}, 1), parar: make(chan struct{}),
 	}
+	n.membrosFoto = ed.Membros
+	if n.membrosFoto == nil && !cfg.Entrar {
+		// Primeira vez: a configuração inicial vem de quem criou o nó (sem pares, um
+		// cluster de um nó só). Com cfg.Entrar, fica esperando a configuração do líder.
+		n.membrosFoto = ordenar(append([]int{id}, pares...))
+	}
+	n.recalcularMembros()
 	n.commit, n.aplicado = ed.Base, ed.Base
 	if ed.Base > 0 && len(ed.Foto) > 0 {
 		n.fotoPendente, n.indicePend, n.aplicado = ed.Foto, ed.Base, 0
@@ -207,7 +226,8 @@ func (n *No) relogio() {
 		case n.papel == Lider && agora.Sub(n.ultimoBatimento) >= n.cfg.Batimento:
 			n.ultimoBatimento = agora
 			go n.replicarTodos()
-		case n.papel != Lider && agora.Sub(n.ultimoContato) >= n.prazoEleicao:
+		case n.papel != Lider && agora.Sub(n.ultimoContato) >= n.prazoEleicao && n.ehMembro():
+			// Quem não está na configuração (nó novo esperando ou nó removido) não pede votos.
 			n.iniciarEleicao()
 		}
 		n.mu.Unlock()
@@ -216,7 +236,106 @@ func (n *No) relogio() {
 
 func (n *No) ultimoIndice() uint64    { return n.base + uint64(len(n.log)-1) }
 func (n *No) termoEm(i uint64) uint64 { return n.log[i-n.base].Termo }
-func (n *No) maioria() int            { return (len(n.pares)+1)/2 + 1 }
+func (n *No) maioria() int {
+	if len(n.membros) == 0 {
+		return math.MaxInt // sem configuração: não decide nada
+	}
+	return len(n.membros)/2 + 1
+}
+
+func (n *No) ehMembro() bool { return contem(n.membros, n.id) }
+
+func contem(l []int, x int) bool {
+	for _, v := range l {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+func ordenar(l []int) []int {
+	l = append([]int(nil), l...)
+	sort.Ints(l)
+	return l
+}
+
+// indiceConfig devolve o índice da última entrada de configuração do log (0 se não há).
+func (n *No) indiceConfig() uint64 {
+	for i := len(n.log) - 1; i >= 1; i-- {
+		if n.log[i].Membros != nil {
+			return n.base + uint64(i)
+		}
+	}
+	return 0
+}
+
+// recalcularMembros aplica a configuração mais recente do log. Um nó passa a usar uma
+// configuração assim que ela entra no seu log, sem esperar a confirmação (seção 4.1).
+func (n *No) recalcularMembros() {
+	n.membros = n.membrosFoto
+	if i := n.indiceConfig(); i > 0 {
+		n.membros = n.log[i-n.base].Membros
+	}
+	n.pares = n.pares[:0:0]
+	for _, m := range n.membros {
+		if m != n.id {
+			n.pares = append(n.pares, m)
+		}
+	}
+	if n.papel == Lider {
+		for _, p := range n.pares {
+			if _, ok := n.proximo[p]; !ok {
+				n.proximo[p], n.casado[p] = n.ultimoIndice()+1, 0
+			}
+		}
+	}
+}
+
+// ErrMudanca explica por que uma mudança de membros foi recusada.
+type ErrMudanca string
+
+func (e ErrMudanca) Error() string { return string(e) }
+
+// MudarMembros adiciona ou remove um nó (só um por vez, como manda a seção 4.1) e
+// devolve o índice da entrada de configuração. A mudança vale quando esse índice for
+// confirmado.
+func (n *No) MudarMembros(adicionar, remover int) (uint64, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	switch {
+	case n.papel != Lider || n.parado:
+		return 0, ErrMudanca("este nó não é o líder")
+	case n.commit < n.inicioTermo:
+		return 0, ErrMudanca("o líder ainda não confirmou uma entrada do próprio termo")
+	case n.indiceConfig() > n.commit:
+		return 0, ErrMudanca("já existe uma mudança de membros em andamento")
+	case (adicionar == 0) == (remover == 0):
+		return 0, ErrMudanca("uma mudança por vez: adicione ou remova um nó")
+	case adicionar != 0 && contem(n.membros, adicionar):
+		return 0, ErrMudanca("esse nó já faz parte do cluster")
+	case remover != 0 && !contem(n.membros, remover):
+		return 0, ErrMudanca("esse nó não faz parte do cluster")
+	case remover != 0 && len(n.membros) == 1:
+		return 0, ErrMudanca("o cluster não pode ficar sem nós")
+	}
+	var novos []int
+	for _, m := range n.membros {
+		if m != remover {
+			novos = append(novos, m)
+		}
+	}
+	if adicionar != 0 {
+		novos = append(novos, adicionar)
+	}
+	n.log = append(n.log, Entrada{Termo: n.termo, Membros: ordenar(novos)})
+	n.persistir()
+	n.recalcularMembros()
+	n.casado[n.id] = n.ultimoIndice()
+	n.avancarCommit()
+	go n.replicarTodos()
+	return n.ultimoIndice(), nil
+}
 
 func (n *No) virarSeguidor(termo uint64) {
 	mudou := n.papel != Seguidor || termo != n.termo
@@ -254,7 +373,7 @@ func (n *No) iniciarEleicao() {
 		n.virarLider()
 		return
 	}
-	for _, p := range n.pares {
+	for _, p := range append([]int(nil), n.pares...) {
 		go func(p int) {
 			r, err := n.transporte.PedirVoto(p, pedido)
 			if err != nil {
@@ -289,6 +408,7 @@ func (n *No) virarLider() {
 	// Entrada no-op do termo atual: permite confirmar as entradas de termos anteriores (seção 8).
 	n.log = append(n.log, Entrada{Termo: n.termo})
 	n.persistir()
+	n.inicioTermo = n.ultimoIndice()
 	n.casado[n.id] = n.ultimoIndice()
 	n.ultimoBatimento = time.Now()
 	n.notificar()
@@ -299,7 +419,10 @@ func (n *No) virarLider() {
 // ---------- Replicação (lado do líder) ----------
 
 func (n *No) replicarTodos() {
-	for _, p := range n.pares {
+	n.mu.Lock()
+	pares := append([]int(nil), n.pares...)
+	n.mu.Unlock()
+	for _, p := range pares {
 		go n.replicar(p)
 	}
 }
@@ -316,7 +439,7 @@ func (n *No) replicar(p int) {
 	}
 	if prox <= n.base {
 		// O que o seguidor precisa já foi compactado: manda a fotografia inteira.
-		pf := PedidoFoto{Termo: n.termo, Lider: n.id, IndiceFoto: n.base, TermoFoto: n.log[0].Termo, Dados: n.foto}
+		pf := PedidoFoto{Termo: n.termo, Lider: n.id, IndiceFoto: n.base, TermoFoto: n.log[0].Termo, Dados: n.foto, Membros: n.membrosFoto}
 		n.mu.Unlock()
 		n.enviarFoto(p, pf)
 		return
@@ -394,14 +517,18 @@ func (n *No) avancarCommit() {
 			break
 		}
 		cont := 0
-		for _, m := range n.casado {
-			if m >= i {
+		for _, id := range n.membros { // só os membros da configuração atual contam
+			if n.casado[id] >= i {
 				cont++
 			}
 		}
 		if cont >= n.maioria() {
 			n.commit = i
 			n.avisarAplicar()
+			if !n.ehMembro() && n.indiceConfig() <= n.commit {
+				// A configuração que tirou este líder foi confirmada: ele sai de cena.
+				n.virarSeguidor(n.termo)
+			}
 			return
 		}
 	}
@@ -483,6 +610,7 @@ func (n *No) TratarAnexar(p PedidoAnexar) RespostaAnexar {
 	}
 	if mudou {
 		n.persistir()
+		n.recalcularMembros()
 	}
 	if novo := min(p.CommitLider, fimEnviado); novo > n.commit {
 		n.commit = novo
@@ -511,7 +639,8 @@ func (n *No) TratarInstalarFoto(p PedidoFoto) RespostaFoto {
 	} else {
 		n.log = []Entrada{{Termo: p.TermoFoto}}
 	}
-	n.base, n.foto = p.IndiceFoto, p.Dados
+	n.base, n.foto, n.membrosFoto = p.IndiceFoto, p.Dados, p.Membros
+	n.recalcularMembros()
 	if p.IndiceFoto > n.commit {
 		n.commit = p.IndiceFoto
 	}
@@ -531,6 +660,13 @@ func (n *No) Compactar(indice uint64, dados []byte) {
 	if indice <= n.base || indice > n.aplicado || indice > n.ultimoIndice() {
 		return
 	}
+	// A fotografia leva a configuração em vigor no índice dela.
+	for i := indice; i > n.base; i-- {
+		if m := n.log[i-n.base].Membros; m != nil {
+			n.membrosFoto = m
+			break
+		}
+	}
 	n.log = append([]Entrada{{Termo: n.termoEm(indice)}}, n.log[indice-n.base+1:]...)
 	n.base, n.foto = indice, dados
 	n.persistir()
@@ -548,11 +684,15 @@ func (n *No) LerIndice(limite time.Duration) (uint64, bool) {
 	}
 	ri, termo := n.commit, n.termo
 	pedido := PedidoAnexar{Termo: termo, Lider: n.id, IndiceAnterior: ri, TermoAnterior: n.termoEm(ri), CommitLider: n.commit}
-	precisa := n.maioria() - 1
+	precisa := n.maioria()
+	if n.ehMembro() {
+		precisa-- // o próprio líder conta
+	}
+	pares := append([]int(nil), n.pares...)
 	n.mu.Unlock()
 
-	acks := make(chan bool, len(n.pares))
-	for _, p := range n.pares {
+	acks := make(chan bool, len(pares))
+	for _, p := range pares {
 		go func(p int) {
 			r, err := n.transporte.Anexar(p, pedido)
 			if err == nil && r.Termo > termo {
@@ -573,7 +713,7 @@ func (n *No) LerIndice(limite time.Duration) (uint64, bool) {
 			if ok {
 				confirmados++
 			}
-			if respostas == len(n.pares) && confirmados < precisa {
+			if respostas == len(pares) && confirmados < precisa {
 				return 0, false
 			}
 		case <-prazo:
@@ -631,7 +771,7 @@ func (n *No) laçoAplicar() {
 
 func (n *No) persistir() {
 	// Erro de disco é fatal para a segurança do Raft: o nó para de participar.
-	if err := n.armazem.Salvar(EstadoDuravel{Termo: n.termo, VotouEm: n.votouEm, Base: n.base, Foto: n.foto}, n.log); err != nil {
+	if err := n.armazem.Salvar(EstadoDuravel{Termo: n.termo, VotouEm: n.votouEm, Base: n.base, Foto: n.foto, Membros: n.membrosFoto}, n.log); err != nil {
 		if !n.parado {
 			n.parado = true
 			close(n.parar)
@@ -651,13 +791,14 @@ type Situacao struct {
 	Log      []Entrada `json:"log"`
 	Base     uint64    `json:"base"` // entradas até aqui foram trocadas pela fotografia
 	Parado   bool      `json:"parado"`
+	Membros  []int     `json:"membros"`
 }
 
 func (n *No) Situacao() Situacao {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return Situacao{ID: n.id, Papel: n.papel.String(), Termo: n.termo, Lider: n.lider, Commit: n.commit, Aplicado: n.aplicado,
-		Log: append([]Entrada(nil), n.log[1:]...), Base: n.base, Parado: n.parado}
+		Log: append([]Entrada(nil), n.log[1:]...), Base: n.base, Parado: n.parado, Membros: append([]int(nil), n.membros...)}
 }
 
 func (n *No) ID() int { return n.id }
