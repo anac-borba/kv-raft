@@ -28,6 +28,14 @@ jobs:
       - run: go test ./...
       - run: GOOS=js GOARCH=wasm go build -o web/raft.wasm ./cmd/wasm
       - run: cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Testar a demonstração num navegador
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python scripts/testar_demo.py web
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
