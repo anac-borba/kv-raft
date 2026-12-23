@@ -12,7 +12,10 @@ A distributed key-value database with the **Raft** consensus algorithm implement
 
 **[Open the demo](https://anac-borba.github.io/kv-raft/)** (interface in Portuguese): the same Go code, compiled to WebAssembly, runs a 5-node cluster in the browser. You can take nodes down, split the network and watch every message travel.
 
-![KV Raft demo](docs/demo.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-escuro.gif">
+  <img alt="KV Raft demo" src="docs/demo.gif">
+</picture>
 
 
 ## Architecture
