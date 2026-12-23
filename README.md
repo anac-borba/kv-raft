@@ -1,6 +1,8 @@
 # KV Raft
 
 [![Testes](https://github.com/anac-borba/kv-raft/actions/workflows/testes.yml/badge.svg)](https://github.com/anac-borba/kv-raft/actions/workflows/testes.yml)
+
+Como o projeto foi feito, passo a passo: [artigo no portfólio](https://anac-borba.github.io/artigos/kv-raft/).
 ![Cobertura 90%](https://img.shields.io/badge/cobertura-90%25-2ea44f)
 ![Go](https://img.shields.io/badge/Go-00ADD8)
 
