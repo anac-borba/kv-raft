@@ -2,6 +2,11 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## 1.3.1 — 23/12/2026
+
+- Corrige uma condição de corrida no simulador: consultar a situação dos nós enquanto um deles era religado lia o nó sem a trava. O teste novo, `TestConsultaDuranteQuedas`, repete essa situação.
+- GIF do README refeito, com versões para o modo claro e o escuro.
+
 ## 1.3.0 — 23/12/2026
 
 - Modo escuro na demonstração, com um botão para alternar. A escolha vale também para o portfólio.

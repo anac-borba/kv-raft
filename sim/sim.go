@@ -212,19 +212,18 @@ func (c *Cluster) Derrubar(id int) {
 		return
 	}
 	m.vivo = false
+	no := m.no
 	c.mu.Unlock()
-	m.no.Parar()
+	no.Parar()
 	c.registrar(fmt.Sprintf("Nó %d caiu", id))
 }
 
 func (c *Cluster) Religar(id int) {
 	c.mu.Lock()
-	vivo := c.membros[id].vivo
-	c.mu.Unlock()
-	if vivo {
+	if c.membros[id].vivo {
+		c.mu.Unlock()
 		return
 	}
-	c.mu.Lock()
 	c.ligarNo(id)
 	c.mu.Unlock()
 	c.registrar(fmt.Sprintf("Nó %d voltou", id))
@@ -300,14 +299,14 @@ type NoEstado struct {
 
 func (c *Cluster) Situacoes() []raft.Situacao {
 	c.mu.Lock()
-	ms := make([]*membro, 0, len(c.ids))
+	nos := make([]*raft.No, 0, len(c.ids))
 	for _, id := range c.ids {
-		ms = append(ms, c.membros[id])
+		nos = append(nos, c.membros[id].no)
 	}
 	c.mu.Unlock()
-	out := make([]raft.Situacao, 0, len(ms))
-	for _, m := range ms {
-		out = append(out, m.no.Situacao())
+	out := make([]raft.Situacao, 0, len(nos))
+	for _, n := range nos {
+		out = append(out, n.Situacao())
 	}
 	return out
 }
@@ -332,10 +331,13 @@ func (c *Cluster) Estado() Estado {
 
 func (c *Cluster) Encerrar() {
 	c.mu.Lock()
-	ms := c.membros
+	nos := make([]*raft.No, 0, len(c.ids))
+	for _, id := range c.ids {
+		nos = append(nos, c.membros[id].no)
+	}
 	c.mu.Unlock()
-	for _, m := range ms {
-		m.no.Parar()
+	for _, n := range nos {
+		n.Parar()
 	}
 }
 
@@ -349,8 +351,8 @@ func (c *Cluster) AdicionarNo(limite time.Duration) (int, error) {
 	}
 	c.ids = append(c.ids, id)
 	c.membros[id] = &membro{armazem: &raft.ArmazemMemoria{}, entrou: true}
-	c.mu.Unlock()
 	c.ligarNo(id)
+	c.mu.Unlock()
 	c.registrar(fmt.Sprintf("Nó %d ligado, esperando entrar no cluster", id))
 	return id, c.mudar(id, 0, limite)
 }
