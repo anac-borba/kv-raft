@@ -2,6 +2,12 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## 1.4.0 — 23/12/2026
+
+- Entrada e saída de nós pelo servidor HTTP, com o cluster rodando: `POST /membros`, `DELETE /membros/{id}` e `GET /membros`. Exige o segredo do cluster.
+- Os endereços dos nós vão no log e na fotografia. Um nó novo começa com `-entrar`, sem lista de pares.
+- Testes com servidores HTTP de verdade: um nó entra, o líder sai, e os que ficam reiniciam sem perder dados nem endereços.
+
 ## 1.3.1 — 23/12/2026
 
 - Corrige uma condição de corrida no simulador: consultar a situação dos nós enquanto um deles era religado lia o nó sem a trava. O teste novo, `TestConsultaDuranteQuedas`, repete essa situação.

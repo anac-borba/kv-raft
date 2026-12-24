@@ -9,3 +9,4 @@ Registro das principais escolhas do projeto, no formato de ADR (Architecture Dec
 5. [Gravação em disco atômica com fsync](0005-gravacao-atomica.md)
 6. [Leituras por ReadIndex](0006-readindex.md)
 7. [Compactação do log com fotografias](0007-fotografias.md)
+8. [Endereços dos nós dentro do log](0008-enderecos-no-log.md)

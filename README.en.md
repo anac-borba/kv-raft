@@ -41,7 +41,7 @@ Each node has its own store and storage. Nodes talk through the same transport i
 - **Persistence** of the term, vote and log with atomic writes (temporary file, `fsync` and rename), so a node can come back from a crash without breaking safety.
 - **Linearizable reads with ReadIndex**: the leader confirms it is still leader with a round of heartbeats and answers from the applied state, without writing the read to the log.
 - **Log compaction with snapshots**: every so many entries, the state becomes a snapshot and the log shrinks. A node that fell behind receives the whole snapshot.
-- **Membership changes while running**: nodes join and leave one at a time (the single-server change from section 4.1 of the Raft dissertation). The configuration is a log entry and takes effect as soon as it reaches each node's log; a new node starts empty, gets everything from the leader and only votes once it is in the configuration; a removed leader keeps going until its own removal is committed, then steps down. The tests replace the whole cluster (1, 2, 3 → 3, 4, 5) while writing, including removing the leader, and the linearizability checker verifies about 900 operations made during the changes. For now changes go through the node API and the simulator; the HTTP server still uses a fixed address list.
+- **Membership changes while running**: nodes join and leave one at a time (the single-server change from section 4.1 of the Raft dissertation). The configuration is a log entry and takes effect as soon as it reaches each node's log; a new node starts empty, gets everything from the leader and only votes once it is in the configuration; a removed leader keeps going until its own removal is committed, then steps down. The tests replace the whole cluster (1, 2, 3 → 3, 4, 5) while writing, including removing the leader, and the linearizability checker verifies about 900 operations made during the changes. In the HTTP server, each node's address travels in the log entry, so a new node joins without any list and a restarted node forgets no one.
 - **No duplicate requests**: each request carries a client id and a sequence number. If the client retries after a timeout and the request was already in the log, the copy is ignored. The request table is saved in the snapshot.
 - **HTTP server** (`cmd/kvnode`): each node is a process, and writes sent to a follower are redirected to the leader.
 
@@ -87,6 +87,18 @@ go run ./cmd/kvnode -id 3 -addr :8003 -pares 1=http://localhost:8001,2=http://lo
 curl -L -X PUT -d "Kubrick" localhost:8001/kv/diretor
 curl -L localhost:8002/kv/diretor
 ```
+
+To replace nodes without stopping the cluster, start the new one with `-entrar` (join) and ask any node for the change:
+
+```bash
+go run ./cmd/kvnode -id 4 -addr :8004 -entrar
+
+curl -L -X POST -H "X-Cluster-Segredo: $KVRAFT_SEGREDO" -d '{"id":4,"url":"http://localhost:8004"}' localhost:8001/membros
+curl -L -X DELETE -H "X-Cluster-Segredo: $KVRAFT_SEGREDO" localhost:8001/membros/1
+curl localhost:8002/membros
+```
+
+If the nodes run on different machines, use `-url` to set the address the others can reach. After removing a node, stop its process: if it does not know it left, it keeps asking for votes and can trigger needless elections.
 
 ## Structure
 

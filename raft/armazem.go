@@ -14,6 +14,8 @@ type EstadoDuravel struct {
 	Base    uint64 `json:"base,omitempty"`
 	Foto    []byte `json:"foto,omitempty"`
 	Membros []int  `json:"membros,omitempty"`
+
+	Enderecos map[int]string `json:"enderecos,omitempty"`
 }
 
 type Armazem interface {

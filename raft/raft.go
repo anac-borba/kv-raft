@@ -24,7 +24,8 @@ type Entrada struct {
 	Termo   uint64 `json:"termo"`
 	Comando []byte `json:"comando,omitempty"`
 
-	Membros []int `json:"membros,omitempty"`
+	Membros   []int          `json:"membros,omitempty"`
+	Enderecos map[int]string `json:"enderecos,omitempty"`
 }
 
 type PedidoVoto struct {
@@ -47,7 +48,8 @@ type PedidoFoto struct {
 	Termo, IndiceFoto, TermoFoto uint64
 	Lider                        int
 	Dados                        []byte
-	Membros                      []int `json:"membros,omitempty"`
+	Membros                      []int          `json:"membros,omitempty"`
+	Enderecos                    map[int]string `json:"enderecos,omitempty"`
 }
 
 type RespostaFoto struct {
@@ -72,7 +74,8 @@ type Config struct {
 	Batimento              time.Duration
 	MaxEntradasPorEnvio    int
 
-	Entrar bool
+	Entrar    bool
+	Enderecos map[int]string
 }
 
 func ConfigPadrao() Config {
@@ -82,16 +85,17 @@ func ConfigPadrao() Config {
 type Aplicar func(indice uint64, termo uint64, comando []byte)
 
 type No struct {
-	mu          sync.Mutex
-	id          int
-	pares       []int
-	membros     []int
-	membrosFoto []int
-	transporte  Transporte
-	armazem     Armazem
-	aplicar     Aplicar
-	cfg         Config
-	aleat       *rand.Rand
+	mu                       sync.Mutex
+	id                       int
+	pares                    []int
+	membros                  []int
+	membrosFoto              []int
+	enderecos, enderecosFoto map[int]string
+	transporte               Transporte
+	armazem                  Armazem
+	aplicar                  Aplicar
+	cfg                      Config
+	aleat                    *rand.Rand
 
 	termo   uint64
 	votouEm int
@@ -143,6 +147,7 @@ func Novo(id int, pares []int, t Transporte, a Armazem, aplicar Aplicar, cfg Con
 
 		n.membrosFoto = ordenar(append([]int{id}, pares...))
 	}
+	n.enderecosFoto = juntar(ed.Enderecos, cfg.Enderecos)
 	n.recalcularMembros()
 	n.commit, n.aplicado = ed.Base, ed.Base
 	if ed.Base > 0 && len(ed.Foto) > 0 {
@@ -252,9 +257,10 @@ func (n *No) indiceConfig() uint64 {
 }
 
 func (n *No) recalcularMembros() {
-	n.membros = n.membrosFoto
+	n.membros, n.enderecos = n.membrosFoto, n.enderecosFoto
 	if i := n.indiceConfig(); i > 0 {
-		n.membros = n.log[i-n.base].Membros
+		e := n.log[i-n.base]
+		n.membros, n.enderecos = e.Membros, juntar(n.enderecosFoto, e.Enderecos)
 	}
 	n.pares = n.pares[:0:0]
 	for _, m := range n.membros {
@@ -275,7 +281,31 @@ type ErrMudanca string
 
 func (e ErrMudanca) Error() string { return string(e) }
 
+func juntar(a, b map[int]string) map[int]string {
+	m := make(map[int]string, len(a)+len(b))
+	for _, o := range []map[int]string{a, b} {
+		for id, e := range o {
+			m[id] = e
+		}
+	}
+	return m
+}
+
+func (n *No) Endereco(id int) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.enderecos[id]
+}
+
 func (n *No) MudarMembros(adicionar, remover int) (uint64, error) {
+	return n.mudarMembros(adicionar, remover, "")
+}
+
+func (n *No) AdicionarMembro(id int, endereco string) (uint64, error) {
+	return n.mudarMembros(id, 0, endereco)
+}
+
+func (n *No) mudarMembros(adicionar, remover int, endereco string) (uint64, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
@@ -303,7 +333,16 @@ func (n *No) MudarMembros(adicionar, remover int) (uint64, error) {
 	if adicionar != 0 {
 		novos = append(novos, adicionar)
 	}
-	n.log = append(n.log, Entrada{Termo: n.termo, Membros: ordenar(novos)})
+	enderecos := map[int]string{}
+	for _, m := range novos {
+		if e := n.enderecos[m]; e != "" {
+			enderecos[m] = e
+		}
+	}
+	if endereco != "" {
+		enderecos[adicionar] = endereco
+	}
+	n.log = append(n.log, Entrada{Termo: n.termo, Membros: ordenar(novos), Enderecos: enderecos})
 	n.persistir()
 	n.recalcularMembros()
 	n.casado[n.id] = n.ultimoIndice()
@@ -412,7 +451,7 @@ func (n *No) replicar(p int) {
 	}
 	if prox <= n.base {
 
-		pf := PedidoFoto{Termo: n.termo, Lider: n.id, IndiceFoto: n.base, TermoFoto: n.log[0].Termo, Dados: n.foto, Membros: n.membrosFoto}
+		pf := PedidoFoto{Termo: n.termo, Lider: n.id, IndiceFoto: n.base, TermoFoto: n.log[0].Termo, Dados: n.foto, Membros: n.membrosFoto, Enderecos: n.enderecosFoto}
 		n.mu.Unlock()
 		n.enviarFoto(p, pf)
 		return
@@ -609,7 +648,7 @@ func (n *No) TratarInstalarFoto(p PedidoFoto) RespostaFoto {
 	} else {
 		n.log = []Entrada{{Termo: p.TermoFoto}}
 	}
-	n.base, n.foto, n.membrosFoto = p.IndiceFoto, p.Dados, p.Membros
+	n.base, n.foto, n.membrosFoto, n.enderecosFoto = p.IndiceFoto, p.Dados, p.Membros, p.Enderecos
 	n.recalcularMembros()
 	if p.IndiceFoto > n.commit {
 		n.commit = p.IndiceFoto
@@ -630,8 +669,8 @@ func (n *No) Compactar(indice uint64, dados []byte) {
 	}
 
 	for i := indice; i > n.base; i-- {
-		if m := n.log[i-n.base].Membros; m != nil {
-			n.membrosFoto = m
+		if e := n.log[i-n.base]; e.Membros != nil {
+			n.membrosFoto, n.enderecosFoto = e.Membros, juntar(n.enderecosFoto, e.Enderecos)
 			break
 		}
 	}
@@ -734,7 +773,7 @@ func (n *No) laçoAplicar() {
 
 func (n *No) persistir() {
 
-	if err := n.armazem.Salvar(EstadoDuravel{Termo: n.termo, VotouEm: n.votouEm, Base: n.base, Foto: n.foto, Membros: n.membrosFoto}, n.log); err != nil {
+	if err := n.armazem.Salvar(EstadoDuravel{Termo: n.termo, VotouEm: n.votouEm, Base: n.base, Foto: n.foto, Membros: n.membrosFoto, Enderecos: n.enderecosFoto}, n.log); err != nil {
 		if !n.parado {
 			n.parado = true
 			close(n.parar)

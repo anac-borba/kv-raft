@@ -41,7 +41,7 @@ Cada nó tem a própria loja e o próprio armazém. Os nós conversam pela mesma
 - **Persistência** do termo, do voto e do log com gravação atômica (arquivo temporário, `fsync` e renomeação), para que um nó volte de uma queda sem violar a segurança.
 - **Leituras linearizáveis por ReadIndex**: o líder confirma com uma rodada de batimentos que ainda é líder e responde com o estado já aplicado, sem gravar a leitura no log.
 - **Compactação do log com fotografias**: a cada tantas entradas, o estado vira uma fotografia e o log encolhe. Um nó que ficou para trás recebe a fotografia inteira.
-- **Mudança de membros com o cluster rodando**: nós entram e saem um por vez (a mudança de um servidor só, da seção 4.1 da tese do Raft). A configuração é uma entrada do log e vale assim que chega ao log de cada nó; um nó novo começa vazio, recebe tudo do líder e só passa a votar quando entra na configuração; um líder removido continua até confirmar a própria saída e depois se afasta. Os testes trocam o cluster inteiro (1, 2, 3 → 3, 4, 5) sem parar de escrever, inclusive removendo o líder, e o verificador de linearizabilidade confere cerca de 900 operações feitas durante as mudanças. Por enquanto a mudança é feita pela API do nó e no simulador; o servidor HTTP ainda usa uma lista fixa de endereços.
+- **Mudança de membros com o cluster rodando**: nós entram e saem um por vez (a mudança de um servidor só, da seção 4.1 da tese do Raft). A configuração é uma entrada do log e vale assim que chega ao log de cada nó; um nó novo começa vazio, recebe tudo do líder e só passa a votar quando entra na configuração; um líder removido continua até confirmar a própria saída e depois se afasta. Os testes trocam o cluster inteiro (1, 2, 3 → 3, 4, 5) sem parar de escrever, inclusive removendo o líder, e o verificador de linearizabilidade confere cerca de 900 operações feitas durante as mudanças. No servidor HTTP, o endereço de cada nó vai junto na entrada do log, então um nó novo entra sem lista nenhuma e quem reinicia não esquece ninguém.
 - **Pedidos sem duplicação**: cada pedido leva o cliente e um número de sequência. Se o cliente tenta de novo depois de um tempo esgotado e o pedido já tinha entrado no log, a cópia é ignorada. A tabela de pedidos vai junto na fotografia.
 - **Servidor HTTP** (`cmd/kvnode`): cada nó é um processo; escritas enviadas a um seguidor são redirecionadas ao líder.
 
@@ -87,6 +87,18 @@ go run ./cmd/kvnode -id 3 -addr :8003 -pares 1=http://localhost:8001,2=http://lo
 curl -L -X PUT -d "Kubrick" localhost:8001/kv/diretor
 curl -L localhost:8002/kv/diretor
 ```
+
+Para trocar os nós sem parar o cluster, ligue o novo com `-entrar` e peça a mudança a qualquer nó:
+
+```bash
+go run ./cmd/kvnode -id 4 -addr :8004 -entrar
+
+curl -L -X POST -H "X-Cluster-Segredo: $KVRAFT_SEGREDO" -d '{"id":4,"url":"http://localhost:8004"}' localhost:8001/membros
+curl -L -X DELETE -H "X-Cluster-Segredo: $KVRAFT_SEGREDO" localhost:8001/membros/1
+curl localhost:8002/membros
+```
+
+Se os nós estão em máquinas diferentes, use `-url` para dizer o endereço que os outros enxergam. Depois de remover um nó, desligue o processo dele: se ele não souber que saiu, continua pedindo votos e pode provocar eleições à toa.
 
 ## Estrutura
 
