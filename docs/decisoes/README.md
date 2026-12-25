@@ -10,3 +10,5 @@ Registro das principais escolhas do projeto, no formato de ADR (Architecture Dec
 6. [Leituras por ReadIndex](0006-readindex.md)
 7. [Compactação do log com fotografias](0007-fotografias.md)
 8. [Endereços dos nós dentro do log](0008-enderecos-no-log.md)
+9. [Log em disco só com acréscimos](0009-log-anexado.md)
+10. [Pré-votação e líder que se afasta](0010-pre-votacao.md)

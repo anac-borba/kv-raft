@@ -4,6 +4,14 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- **Correção de segurança do Raft:** com o disco falhando, um nó confirmava entradas, votos e fotografias que não tinha gravado. Agora recusa e o processo para.
+- **Correção:** valores acima de 1 MB eram cortados e a resposta era 200; agora é 413. Um envio interrompido gravava a metade que chegou; agora não grava nada.
+- **Correção:** valores binários voltavam trocados. Agora são guardados byte a byte.
+- **Correção:** um nó atrasado nunca alcançava os outros quando os valores eram grandes, porque o lote passava do limite de quem recebia.
+- Pré-votação, e líder que se afasta sem a maioria ([decisão 10](docs/decisoes/0010-pre-votacao.md)).
+- Log em disco só com acréscimos e soma de verificação ([decisão 9](docs/decisoes/0009-log-anexado.md)). Dados da versão anterior são convertidos ao ligar.
+- O líder limita quanto está em trânsito para cada nó. No cluster simulado com 64 clientes, a vazão de escrita subiu 41% com 3 nós e 54% com 5; com 1 a 4 clientes, cada escrita ficou até 1 ms mais lenta.
+- `GET /saude`, prazos no servidor HTTP e desligamento que termina os pedidos em andamento.
 - Acessibilidade: a página passa no axe (WCAG 2.1 AA) no celular e no computador, no claro e no escuro, e o CI barra qualquer problema novo.
 - Os campos do cliente têm nome, e a lista de eventos pode ser percorrida pelo teclado.
 

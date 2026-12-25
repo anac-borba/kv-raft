@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -13,10 +14,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anac-borba/kv-raft/kv"
 	"github.com/anac-borba/kv-raft/raft"
@@ -28,7 +32,12 @@ type transporteHTTP struct {
 	segredo  string
 }
 
-const cabecalhoSegredo = "X-Cluster-Segredo"
+const (
+	cabecalhoSegredo = "X-Cluster-Segredo"
+	maxValor         = 1 << 20
+	maxAnexar        = 32 << 20
+	maxFoto          = 256 << 20
+)
 
 func soDoCluster(segredo string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -40,13 +49,15 @@ func soDoCluster(segredo string, h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (t *transporteHTTP) chamar(para int, rota string, pedido, resposta any) error {
+func (t *transporteHTTP) chamar(para int, rota string, prazo time.Duration, pedido, resposta any) error {
 	base := t.endereco(para)
 	if base == "" {
 		return errors.New("par desconhecido")
 	}
 	b, _ := json.Marshal(pedido)
-	req, err := http.NewRequest(http.MethodPost, base+rota, bytes.NewReader(b))
+	ctx, cancelar := context.WithTimeout(context.Background(), prazo)
+	defer cancelar()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+rota, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -66,17 +77,17 @@ func (t *transporteHTTP) chamar(para int, rota string, pedido, resposta any) err
 }
 
 func (t *transporteHTTP) PedirVoto(para int, p raft.PedidoVoto) (r raft.RespostaVoto, err error) {
-	err = t.chamar(para, "/raft/voto", p, &r)
+	err = t.chamar(para, "/raft/voto", 500*time.Millisecond, p, &r)
 	return
 }
 
 func (t *transporteHTTP) Anexar(para int, p raft.PedidoAnexar) (r raft.RespostaAnexar, err error) {
-	err = t.chamar(para, "/raft/anexar", p, &r)
+	err = t.chamar(para, "/raft/anexar", 2*time.Second, p, &r)
 	return
 }
 
 func (t *transporteHTTP) InstalarFoto(para int, p raft.PedidoFoto) (r raft.RespostaFoto, err error) {
-	err = t.chamar(para, "/raft/foto", p, &r)
+	err = t.chamar(para, "/raft/foto", 30*time.Second, p, &r)
 	return
 }
 
@@ -103,10 +114,14 @@ func novoServidor(op opcoes) (*servidor, error) {
 		enderecos[id] = u
 		pares = append(pares, id)
 	}
-	t := &transporteHTTP{endereco: func(id int) string { return s.no.Endereco(id) }, cliente: &http.Client{Timeout: 500 * time.Millisecond}, segredo: op.segredo}
+	t := &transporteHTTP{endereco: func(id int) string { return s.no.Endereco(id) }, cliente: &http.Client{}, segredo: op.segredo}
 	cfg := raft.ConfigPadrao()
 	cfg.Entrar, cfg.Enderecos = op.entrar, enderecos
-	armazem := &raft.ArmazemArquivo{Caminho: filepath.Join(op.dados, fmt.Sprintf("no%d.json", op.id))}
+	base := filepath.Join(op.dados, fmt.Sprintf("no%d", op.id))
+	armazem := &raft.ArmazemWAL{Caminho: base + ".wal"}
+	if err := armazem.MigrarDe(&raft.ArmazemArquivo{Caminho: base + ".json"}); err != nil {
+		return nil, fmt.Errorf("ao converter %s.json: %w", base, err)
+	}
 	no, err := raft.Novo(op.id, pares, t, armazem, s.loja.Aplicar, cfg)
 	if err != nil {
 		return nil, err
@@ -138,14 +153,24 @@ func responder(w http.ResponseWriter, v any) {
 func (s *servidor) rotas() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /raft/voto", soDoCluster(s.op.segredo, ler(1<<16, s.no.TratarPedidoVoto)))
-	mux.HandleFunc("POST /raft/anexar", soDoCluster(s.op.segredo, ler(8<<20, s.no.TratarAnexar)))
-	mux.HandleFunc("POST /raft/foto", soDoCluster(s.op.segredo, ler(64<<20, s.no.TratarInstalarFoto)))
+	mux.HandleFunc("POST /raft/anexar", soDoCluster(s.op.segredo, ler(maxAnexar, s.no.TratarAnexar)))
+	mux.HandleFunc("POST /raft/foto", soDoCluster(s.op.segredo, ler(maxFoto, s.no.TratarInstalarFoto)))
+	mux.HandleFunc("GET /saude", s.saude)
 	mux.HandleFunc("GET /estado", func(w http.ResponseWriter, r *http.Request) { responder(w, s.no.Situacao()) })
 	mux.HandleFunc("GET /membros", func(w http.ResponseWriter, r *http.Request) { responder(w, s.membros()) })
 	mux.HandleFunc("POST /membros", s.administrar(s.adicionar))
 	mux.HandleFunc("DELETE /membros/{id}", s.administrar(s.remover))
 	mux.HandleFunc("/kv/{chave}", s.chave)
 	return mux
+}
+
+func (s *servidor) saude(w http.ResponseWriter, r *http.Request) {
+	st := s.no.Situacao()
+	w.Header().Set("Content-Type", "application/json")
+	if st.Parado || st.Lider < 1 {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	json.NewEncoder(w).Encode(map[string]any{"pronto": !st.Parado && st.Lider >= 1, "papel": st.Papel, "lider": st.Lider, "atraso": st.Commit - st.Aplicado})
 }
 
 type membro struct {
@@ -231,13 +256,25 @@ func (s *servidor) mudar(w http.ResponseWriter, r *http.Request, propor func() (
 
 func (s *servidor) chave(w http.ResponseWriter, r *http.Request) {
 	c := kv.Comando{Chave: r.PathValue("chave")}
+	if !utf8.ValidString(c.Chave) {
+		http.Error(w, "a chave precisa ser texto UTF-8", http.StatusBadRequest)
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		c.Op = "get"
 	case http.MethodDelete:
 		c.Op = "del"
 	case http.MethodPut:
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxValor))
+		if grande := new(http.MaxBytesError); errors.As(err, &grande) {
+			http.Error(w, "o valor passa do limite de 1 MB", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if err != nil {
+			http.Error(w, "o envio foi interrompido; nada foi gravado", http.StatusBadRequest)
+			return
+		}
 		c.Op, c.Valor = "put", string(b)
 	default:
 		http.Error(w, "método não suportado", http.StatusMethodNotAllowed)
@@ -320,7 +357,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	s.no.AoFalhar(func(err error) { log.Fatalf("não consegui gravar em disco, parando o nó: %v", err) })
+	h := &http.Server{Addr: *addr, Handler: s.rotas(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 1 << 16}
+	sinal, soltar := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer soltar()
+	fim := make(chan struct{})
+	go func() {
+		defer close(fim)
+		<-sinal.Done()
+		log.Print("desligando")
+		ctx, cancelar := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelar()
+		h.Shutdown(ctx)
+		s.no.Parar()
+	}()
 	s.no.Iniciar()
 	log.Printf("nó %d ouvindo em %s", *id, *addr)
-	log.Fatal(http.ListenAndServe(*addr, s.rotas()))
+	if err := h.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	<-fim
 }

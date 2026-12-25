@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anac-borba/kv-raft/raft"
 )
@@ -24,19 +25,75 @@ type Comando struct {
 	Seq     uint64 `json:"seq,omitempty"`
 }
 
+type texto string
+
+func (t texto) MarshalJSON() ([]byte, error) {
+	if utf8.ValidString(string(t)) {
+		return json.Marshal(string(t))
+	}
+	return json.Marshal(map[string][]byte{"b64": []byte(t)})
+}
+
+func (t *texto) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '{' {
+		var m struct {
+			B64 []byte `json:"b64"`
+		}
+		err := json.Unmarshal(b, &m)
+		*t = texto(m.B64)
+		return err
+	}
+	return json.Unmarshal(b, (*string)(t))
+}
+
+type comandoJSON struct {
+	Op      string `json:"op"`
+	Chave   string `json:"chave"`
+	Valor   texto  `json:"valor,omitempty"`
+	Cliente string `json:"cliente,omitempty"`
+	Seq     uint64 `json:"seq,omitempty"`
+}
+
+func (c Comando) MarshalJSON() ([]byte, error) {
+	return json.Marshal(comandoJSON{c.Op, c.Chave, texto(c.Valor), c.Cliente, c.Seq})
+}
+
+func (c *Comando) UnmarshalJSON(b []byte) error {
+	var j comandoJSON
+	err := json.Unmarshal(b, &j)
+	*c = Comando{j.Op, j.Chave, string(j.Valor), j.Cliente, j.Seq}
+	return err
+}
+
 type ultimoPedido struct {
 	Seq uint64    `json:"seq"`
 	Res Resultado `json:"res"`
 }
 
 type foto struct {
-	Dados    map[string]string       `json:"dados"`
+	Dados    map[string]texto        `json:"dados"`
 	Clientes map[string]ultimoPedido `json:"clientes"`
 }
 
 type Resultado struct {
 	Valor  string
 	Existe bool
+}
+
+type resultadoJSON struct {
+	Valor  texto
+	Existe bool
+}
+
+func (r Resultado) MarshalJSON() ([]byte, error) {
+	return json.Marshal(resultadoJSON{texto(r.Valor), r.Existe})
+}
+
+func (r *Resultado) UnmarshalJSON(b []byte) error {
+	var j resultadoJSON
+	err := json.Unmarshal(b, &j)
+	*r = Resultado{string(j.Valor), j.Existe}
+	return err
 }
 
 type espera struct {
@@ -46,7 +103,7 @@ type espera struct {
 
 type Loja struct {
 	mu       sync.Mutex
-	dados    map[string]string
+	dados    map[string]texto
 	clientes map[string]ultimoPedido
 	esperas  map[uint64]espera
 	no       *raft.No
@@ -57,7 +114,7 @@ type Loja struct {
 }
 
 func NovaLoja() *Loja {
-	return &Loja{dados: map[string]string{}, clientes: map[string]ultimoPedido{}, esperas: map[uint64]espera{}}
+	return &Loja{dados: map[string]texto{}, clientes: map[string]ultimoPedido{}, esperas: map[uint64]espera{}}
 }
 
 func (l *Loja) Conectar(n *raft.No) { l.mu.Lock(); l.no = n; l.mu.Unlock() }
@@ -76,13 +133,14 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 		}
 		switch c.Op {
 		case "put":
-			l.dados[c.Chave] = c.Valor
+			l.dados[c.Chave] = texto(c.Valor)
 			res = Resultado{Valor: c.Valor, Existe: true}
 		case "del":
 			_, res.Existe = l.dados[c.Chave]
 			delete(l.dados, c.Chave)
 		case "get":
-			res.Valor, res.Existe = l.dados[c.Chave]
+			v, existe := l.dados[c.Chave]
+			res = Resultado{Valor: string(v), Existe: existe}
 		}
 		if c.Cliente != "" {
 			l.clientes[c.Cliente] = ultimoPedido{Seq: c.Seq, Res: res}
@@ -108,7 +166,7 @@ func (l *Loja) Restaurar(b []byte) {
 	f := foto{}
 	if json.Unmarshal(b, &f) != nil || f.Dados == nil {
 
-		f = foto{Dados: map[string]string{}}
+		f = foto{Dados: map[string]texto{}}
 		if json.Unmarshal(b, &f.Dados) != nil {
 			return
 		}
@@ -137,7 +195,7 @@ func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
 				if l.aplicado >= ri {
 					v, existe := l.dados[chave]
 					l.mu.Unlock()
-					return Resultado{Valor: v, Existe: existe}, nil
+					return Resultado{Valor: string(v), Existe: existe}, nil
 				}
 				l.mu.Unlock()
 				time.Sleep(2 * time.Millisecond)
@@ -196,7 +254,7 @@ func (l *Loja) Copia() map[string]string {
 	defer l.mu.Unlock()
 	c := make(map[string]string, len(l.dados))
 	for k, v := range l.dados {
-		c[k] = v
+		c[k] = string(v)
 	}
 	return c
 }
