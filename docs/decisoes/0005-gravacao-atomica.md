@@ -1,6 +1,6 @@
 # 5. Gravação em disco atômica com fsync
 
-**Situação:** aceita
+**Situação:** aceita; a gravação do dia a dia mudou na [decisão 9](0009-log-anexado.md)
 
 ## Contexto
 O Raft exige que o termo atual, o voto e o log estejam salvos antes de o nó responder. Se a energia cair no meio de uma gravação, o arquivo não pode ficar pela metade.

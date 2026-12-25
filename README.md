@@ -38,7 +38,8 @@ Cada nó tem a própria loja e o próprio armazém. Os nós conversam pela mesma
 
 - **Eleição de líder** com tempo de eleição aleatório e a regra de voto que só aceita candidatos com log atualizado (seção 5.4.1 do artigo).
 - **Replicação de log** com recuo rápido em caso de conflito e confirmação por maioria, só para entradas do termo atual (seção 5.4.2), com a entrada no-op que todo líder grava ao assumir.
-- **Persistência** do termo, do voto e do log com gravação atômica (arquivo temporário, `fsync` e renomeação), para que um nó volte de uma queda sem violar a segurança.
+- **Pré-votação**: um nó que ficou isolado pergunta se ganharia antes de aumentar o termo, então voltar para a rede não derruba o líder. Um líder que perde contato com a maioria se afasta sozinho.
+- **Persistência** do termo, do voto e do log num arquivo só com acréscimos, com soma de verificação e `fsync` a cada mudança. Uma queda no meio da gravação volta ao último estado inteiro; um arquivo corrompido no meio impede o nó de subir. Se o disco falhar, o nó para sem confirmar nada.
 - **Leituras linearizáveis por ReadIndex**: o líder confirma com uma rodada de batimentos que ainda é líder e responde com o estado já aplicado, sem gravar a leitura no log.
 - **Compactação do log com fotografias**: a cada tantas entradas, o estado vira uma fotografia e o log encolhe. Um nó que ficou para trás recebe a fotografia inteira.
 - **Mudança de membros com o cluster rodando**: nós entram e saem um por vez (a mudança de um servidor só, da seção 4.1 da tese do Raft). A configuração é uma entrada do log e vale assim que chega ao log de cada nó; um nó novo começa vazio, recebe tudo do líder e só passa a votar quando entra na configuração; um líder removido continua até confirmar a própria saída e depois se afasta. Os testes trocam o cluster inteiro (1, 2, 3 → 3, 4, 5) sem parar de escrever, inclusive removendo o líder, e o verificador de linearizabilidade confere cerca de 900 operações feitas durante as mudanças. No servidor HTTP, o endereço de cada nó vai junto na entrada do log, então um nó novo entra sem lista nenhuma e quem reinicia não esquece ninguém.
@@ -55,6 +56,9 @@ Os testes de [`sim/`](sim) montam clusters com rede simulada, atraso aleatório,
 | `TestReplicaEmTodos` | Toda escrita confirmada chega a todos os nós |
 | `TestQuedaDoLider` | Um novo líder assume e nada confirmado se perde; o nó que volta recebe o que perdeu |
 | `TestParticaoMinoria` | Uma minoria isolada não confirma nada e descarta o que não foi confirmado ao voltar |
+| `TestNoIsoladoVoltaSemDerrubarOLider` | Um nó que vai e volta da rede não troca o líder nem o termo |
+| `TestDiscoComDefeito…` | Com o disco falhando, o nó não confirma entrada, voto nem fotografia |
+| `TestWALQuedaEmQualquerByte…` | Cortar o arquivo em qualquer byte leva ao último estado inteiro |
 | `TestLogsIguais` | Todos os logs são idênticos até o índice confirmado, mesmo com quedas no meio |
 
 O CI roda tudo três vezes com o detector de condições de corrida do Go (`-race`).
@@ -98,7 +102,9 @@ curl -L -X DELETE -H "X-Cluster-Segredo: $KVRAFT_SEGREDO" localhost:8001/membros
 curl localhost:8002/membros
 ```
 
-Se os nós estão em máquinas diferentes, use `-url` para dizer o endereço que os outros enxergam. Depois de remover um nó, desligue o processo dele: se ele não souber que saiu, continua pedindo votos e pode provocar eleições à toa.
+Se os nós estão em máquinas diferentes, use `-url` para dizer o endereço que os outros enxergam. Depois de remover um nó, desligue o processo dele.
+
+Chaves são texto e valores são bytes, de até 1 MB. `GET /saude` responde 200 quando o nó conhece um líder e 503 quando não, para usar com Docker ou um balanceador.
 
 ## Estrutura
 

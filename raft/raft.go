@@ -31,6 +31,7 @@ type Entrada struct {
 type PedidoVoto struct {
 	Termo, UltimoIndice, UltimoTermo uint64
 	Candidato                        int
+	Previa                           bool `json:",omitempty"`
 }
 
 type RespostaVoto struct {
@@ -53,7 +54,8 @@ type PedidoFoto struct {
 }
 
 type RespostaFoto struct {
-	Termo uint64
+	Recusou bool `json:"recusou,omitempty"`
+	Termo   uint64
 }
 
 type RespostaAnexar struct {
@@ -73,13 +75,14 @@ type Config struct {
 	EleicaoMin, EleicaoMax time.Duration
 	Batimento              time.Duration
 	MaxEntradasPorEnvio    int
+	MaxBytesPorEnvio       int
 
 	Entrar    bool
 	Enderecos map[int]string
 }
 
 func ConfigPadrao() Config {
-	return Config{EleicaoMin: 150 * time.Millisecond, EleicaoMax: 300 * time.Millisecond, Batimento: 50 * time.Millisecond, MaxEntradasPorEnvio: 64}
+	return Config{EleicaoMin: 150 * time.Millisecond, EleicaoMax: 300 * time.Millisecond, Batimento: 50 * time.Millisecond, MaxEntradasPorEnvio: 64, MaxBytesPorEnvio: 1 << 20}
 }
 
 type Aplicar func(indice uint64, termo uint64, comando []byte)
@@ -108,6 +111,10 @@ type No struct {
 	commit          uint64
 	aplicado        uint64
 	ultimoContato   time.Time
+	contatoLider    time.Time
+	respondeu       map[int]time.Time
+	rodadaPrevia    uint64
+	emTransito      map[int]*transito
 	prazoEleicao    time.Duration
 	ultimoBatimento time.Time
 	proximo, casado map[int]uint64
@@ -118,8 +125,20 @@ type No struct {
 	parado       bool
 	aoMudar      func(Evento)
 	restaurar    func([]byte)
+	aoFalhar     func(error)
 	fotoPendente []byte
 	indicePend   uint64
+}
+
+type transito struct{ envios, bytes int }
+
+const (
+	maxEnviosEmTransito = 32
+	maxBytesEmTransito  = 64 << 10
+)
+
+func (t *transito) cabe(bytes int) bool {
+	return t.envios == 0 || (t.envios < maxEnviosEmTransito && t.bytes+bytes <= maxBytesEmTransito)
 }
 
 type Evento struct {
@@ -160,6 +179,8 @@ func (n *No) AoMudar(f func(Evento)) { n.mu.Lock(); n.aoMudar = f; n.mu.Unlock()
 
 func (n *No) AoRestaurar(f func([]byte)) { n.mu.Lock(); n.restaurar = f; n.mu.Unlock() }
 
+func (n *No) AoFalhar(f func(error)) { n.mu.Lock(); n.aoFalhar = f; n.mu.Unlock() }
+
 func (n *No) Iniciar() {
 	n.mu.Lock()
 	n.ultimoContato = time.Now()
@@ -186,7 +207,9 @@ func (n *No) Propor(cmd []byte) (indice, termo uint64, ehLider bool) {
 		return 0, n.termo, false
 	}
 	n.log = append(n.log, Entrada{Termo: n.termo, Comando: cmd})
-	n.persistir()
+	if !n.persistir() {
+		return 0, n.termo, false
+	}
 	n.casado[n.id] = n.ultimoIndice()
 	n.avancarCommit()
 	go n.replicarTodos()
@@ -210,14 +233,79 @@ func (n *No) relogio() {
 		n.mu.Lock()
 		agora := time.Now()
 		switch {
+		case n.papel == Lider && !n.temMaioria(agora):
+			n.lider = -1
+			n.ultimoContato = agora
+			n.sortearPrazo()
+			n.virarSeguidor(n.termo)
 		case n.papel == Lider && agora.Sub(n.ultimoBatimento) >= n.cfg.Batimento:
 			n.ultimoBatimento = agora
-			go n.replicarTodos()
+			for _, p := range n.pares {
+				if t := n.emTransito[p]; t != nil && t.envios > 0 {
+					go n.baterPonto(p)
+				} else {
+					go n.replicar(p)
+				}
+			}
 		case n.papel != Lider && agora.Sub(n.ultimoContato) >= n.prazoEleicao && n.ehMembro():
-
-			n.iniciarEleicao()
+			n.iniciarPrevia(agora)
 		}
 		n.mu.Unlock()
+	}
+}
+
+func (n *No) temMaioria(agora time.Time) bool {
+	vivos := 0
+	for _, m := range n.membros {
+		if m == n.id || agora.Sub(n.respondeu[m]) < 2*n.cfg.EleicaoMax {
+			vivos++
+		}
+	}
+	return vivos >= n.maioria()
+}
+
+func (n *No) iniciarPrevia(agora time.Time) {
+	n.papel = Seguidor
+	n.lider = -1
+	n.ultimoContato = agora
+	n.sortearPrazo()
+	n.rodadaPrevia++
+	rodada, termo := n.rodadaPrevia, n.termo
+	n.pedirVotos(n.pedidoVoto(termo+1, true), func() bool {
+		return n.rodadaPrevia == rodada && n.termo == termo && n.papel == Seguidor && n.lider == -1
+	}, n.iniciarEleicao)
+}
+
+func (n *No) pedidoVoto(termo uint64, previa bool) PedidoVoto {
+	return PedidoVoto{Termo: termo, Candidato: n.id, UltimoIndice: n.ultimoIndice(), UltimoTermo: n.termoEm(n.ultimoIndice()), Previa: previa}
+}
+
+func (n *No) pedirVotos(pedido PedidoVoto, vale func() bool, vencer func()) {
+	votos := 1
+	if votos >= n.maioria() {
+		vencer()
+		return
+	}
+	for _, p := range append([]int(nil), n.pares...) {
+		go func(p int) {
+			r, err := n.transporte.PedirVoto(p, pedido)
+			if err != nil {
+				return
+			}
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			if r.Termo > n.termo {
+				n.virarSeguidor(r.Termo)
+				return
+			}
+			if n.parado || !r.Votou || !vale() {
+				return
+			}
+			votos++
+			if votos == n.maioria() {
+				vencer()
+			}
+		}(p)
 	}
 }
 
@@ -272,6 +360,7 @@ func (n *No) recalcularMembros() {
 		for _, p := range n.pares {
 			if _, ok := n.proximo[p]; !ok {
 				n.proximo[p], n.casado[p] = n.ultimoIndice()+1, 0
+				n.respondeu[p] = time.Now()
 			}
 		}
 	}
@@ -343,7 +432,9 @@ func (n *No) mudarMembros(adicionar, remover int, endereco string) (uint64, erro
 		enderecos[adicionar] = endereco
 	}
 	n.log = append(n.log, Entrada{Termo: n.termo, Membros: ordenar(novos), Enderecos: enderecos})
-	n.persistir()
+	if !n.persistir() {
+		return 0, ErrMudanca("este nó não conseguiu gravar em disco")
+	}
 	n.recalcularMembros()
 	n.casado[n.id] = n.ultimoIndice()
 	n.avancarCommit()
@@ -376,38 +467,15 @@ func (n *No) iniciarEleicao() {
 	n.termo++
 	n.votouEm = n.id
 	n.lider = -1
-	n.persistir()
+	if !n.persistir() {
+		return
+	}
 	n.ultimoContato = time.Now()
 	n.sortearPrazo()
 	n.notificar()
 
-	pedido := PedidoVoto{Termo: n.termo, Candidato: n.id, UltimoIndice: n.ultimoIndice(), UltimoTermo: n.termoEm(n.ultimoIndice())}
-	votos := 1
-	if votos >= n.maioria() {
-		n.virarLider()
-		return
-	}
-	for _, p := range append([]int(nil), n.pares...) {
-		go func(p int) {
-			r, err := n.transporte.PedirVoto(p, pedido)
-			if err != nil {
-				return
-			}
-			n.mu.Lock()
-			defer n.mu.Unlock()
-			if r.Termo > n.termo {
-				n.virarSeguidor(r.Termo)
-				return
-			}
-			if n.papel != Candidato || n.termo != pedido.Termo || !r.Votou {
-				return
-			}
-			votos++
-			if votos >= n.maioria() {
-				n.virarLider()
-			}
-		}(p)
-	}
+	termo := n.termo
+	n.pedirVotos(n.pedidoVoto(termo, false), func() bool { return n.papel == Candidato && n.termo == termo }, n.virarLider)
 }
 
 func (n *No) virarLider() {
@@ -420,8 +488,14 @@ func (n *No) virarLider() {
 		n.casado[p] = 0
 	}
 
+	n.respondeu, n.emTransito = map[int]time.Time{}, map[int]*transito{}
+	for _, p := range n.pares {
+		n.respondeu[p] = time.Now()
+	}
 	n.log = append(n.log, Entrada{Termo: n.termo})
-	n.persistir()
+	if !n.persistir() {
+		return
+	}
 	n.inicioTermo = n.ultimoIndice()
 	n.casado[n.id] = n.ultimoIndice()
 	n.ultimoBatimento = time.Now()
@@ -441,19 +515,29 @@ func (n *No) replicarTodos() {
 
 func (n *No) replicar(p int) {
 	n.mu.Lock()
-	if n.papel != Lider || n.parado {
+	if n.papel != Lider || n.parado || !contem(n.pares, p) {
 		n.mu.Unlock()
 		return
+	}
+	t := n.emTransito[p]
+	if t == nil {
+		t = &transito{}
+		n.emTransito[p] = t
 	}
 	prox := n.proximo[p]
 	if prox < 1 {
 		prox = 1
 	}
 	if prox <= n.base {
+		if t.envios > 0 {
+			n.mu.Unlock()
+			return
+		}
+		t.envios++
 
 		pf := PedidoFoto{Termo: n.termo, Lider: n.id, IndiceFoto: n.base, TermoFoto: n.log[0].Termo, Dados: n.foto, Membros: n.membrosFoto, Enderecos: n.enderecosFoto}
 		n.mu.Unlock()
-		n.enviarFoto(p, pf)
+		n.enviarFoto(p, pf, t)
 		return
 	}
 	ant := prox - 1
@@ -461,16 +545,28 @@ func (n *No) replicar(p int) {
 	if lim := prox + uint64(n.cfg.MaxEntradasPorEnvio); lim < fim {
 		fim = lim
 	}
-	entradas := append([]Entrada(nil), n.log[prox-n.base:fim-n.base]...)
+	entradas := append([]Entrada(nil), n.cabemNoEnvio(n.log[prox-n.base:fim-n.base])...)
+	bytes := 0
+	for _, e := range entradas {
+		bytes += len(e.Comando)
+	}
+	if !t.cabe(bytes) {
+		n.mu.Unlock()
+		return
+	}
+	t.envios++
+	t.bytes += bytes
 	pedido := PedidoAnexar{Termo: n.termo, Lider: n.id, IndiceAnterior: ant, TermoAnterior: n.termoEm(ant), Entradas: entradas, CommitLider: n.commit}
 	n.mu.Unlock()
 
 	r, err := n.transporte.Anexar(p, pedido)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	t.envios--
+	t.bytes -= bytes
 	if err != nil {
 		return
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	if r.Termo > n.termo {
 		n.virarSeguidor(r.Termo)
 		return
@@ -478,6 +574,7 @@ func (n *No) replicar(p int) {
 	if n.papel != Lider || n.termo != pedido.Termo {
 		return
 	}
+	n.respondeu[p] = time.Now()
 	if r.Sucesso {
 		casado := pedido.IndiceAnterior + uint64(len(pedido.Entradas))
 		if casado > n.casado[p] {
@@ -498,8 +595,16 @@ func (n *No) replicar(p int) {
 	go n.replicar(p)
 }
 
-func (n *No) enviarFoto(p int, pf PedidoFoto) {
-	r, err := n.transporte.InstalarFoto(p, pf)
+func (n *No) baterPonto(p int) {
+	n.mu.Lock()
+	if n.papel != Lider || n.parado {
+		n.mu.Unlock()
+		return
+	}
+	ant := max(n.casado[p], n.base)
+	pedido := PedidoAnexar{Termo: n.termo, Lider: n.id, IndiceAnterior: ant, TermoAnterior: n.termoEm(ant), CommitLider: n.commit}
+	n.mu.Unlock()
+	r, err := n.transporte.Anexar(p, pedido)
 	if err != nil {
 		return
 	}
@@ -507,11 +612,40 @@ func (n *No) enviarFoto(p int, pf PedidoFoto) {
 	defer n.mu.Unlock()
 	if r.Termo > n.termo {
 		n.virarSeguidor(r.Termo)
+	} else if n.papel == Lider && n.termo == pedido.Termo {
+		n.respondeu[p] = time.Now()
+	}
+}
+
+func (n *No) cabemNoEnvio(l []Entrada) []Entrada {
+	if n.cfg.MaxBytesPorEnvio <= 0 {
+		return l
+	}
+	soma := 0
+	for i, e := range l {
+		if soma += len(e.Comando); soma > n.cfg.MaxBytesPorEnvio && i > 0 {
+			return l[:i]
+		}
+	}
+	return l
+}
+
+func (n *No) enviarFoto(p int, pf PedidoFoto, t *transito) {
+	r, err := n.transporte.InstalarFoto(p, pf)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	t.envios--
+	if err != nil {
 		return
 	}
-	if n.papel != Lider || n.termo != pf.Termo {
+	if r.Termo > n.termo {
+		n.virarSeguidor(r.Termo)
 		return
 	}
+	if n.papel != Lider || n.termo != pf.Termo || r.Recusou {
+		return
+	}
+	n.respondeu[p] = time.Now()
 	if pf.IndiceFoto > n.casado[p] {
 		n.casado[p] = pf.IndiceFoto
 	}
@@ -551,22 +685,31 @@ func (n *No) TratarPedidoVoto(p PedidoVoto) RespostaVoto {
 	if n.parado {
 		return RespostaVoto{Termo: n.termo}
 	}
+	if p.Previa {
+		ouveLider := n.papel == Lider || time.Since(n.contatoLider) < n.cfg.EleicaoMin
+		return RespostaVoto{Termo: n.termo, Votou: p.Termo > n.termo && !ouveLider && n.atualizado(p)}
+	}
 	if p.Termo > n.termo {
 		n.virarSeguidor(p.Termo)
 	}
-	if p.Termo < n.termo {
+	if p.Termo < n.termo || n.parado {
 		return RespostaVoto{Termo: n.termo}
 	}
 
-	ultTermo := n.termoEm(n.ultimoIndice())
-	atualizado := p.UltimoTermo > ultTermo || (p.UltimoTermo == ultTermo && p.UltimoIndice >= n.ultimoIndice())
-	if (n.votouEm == -1 || n.votouEm == p.Candidato) && atualizado {
+	if (n.votouEm == -1 || n.votouEm == p.Candidato) && n.atualizado(p) {
 		n.votouEm = p.Candidato
-		n.persistir()
+		if !n.persistir() {
+			return RespostaVoto{Termo: n.termo}
+		}
 		n.ultimoContato = time.Now()
 		return RespostaVoto{Termo: n.termo, Votou: true}
 	}
 	return RespostaVoto{Termo: n.termo}
+}
+
+func (n *No) atualizado(p PedidoVoto) bool {
+	ultimo := n.termoEm(n.ultimoIndice())
+	return p.UltimoTermo > ultimo || (p.UltimoTermo == ultimo && p.UltimoIndice >= n.ultimoIndice())
 }
 
 func (n *No) TratarAnexar(p PedidoAnexar) RespostaAnexar {
@@ -578,8 +721,12 @@ func (n *No) TratarAnexar(p PedidoAnexar) RespostaAnexar {
 	if p.Termo > n.termo || n.papel != Seguidor {
 		n.virarSeguidor(p.Termo)
 	}
+	if n.parado {
+		return RespostaAnexar{Termo: n.termo}
+	}
 	n.lider = p.Lider
 	n.ultimoContato = time.Now()
+	n.contatoLider = n.ultimoContato
 
 	if p.IndiceAnterior > n.ultimoIndice() {
 		return RespostaAnexar{Termo: n.termo, IndiceConflito: n.ultimoIndice() + 1}
@@ -618,7 +765,9 @@ func (n *No) TratarAnexar(p PedidoAnexar) RespostaAnexar {
 		break
 	}
 	if mudou {
-		n.persistir()
+		if !n.persistir() {
+			return RespostaAnexar{Termo: n.termo}
+		}
 		n.recalcularMembros()
 	}
 	if novo := min(p.CommitLider, fimEnviado); novo > n.commit {
@@ -632,13 +781,14 @@ func (n *No) TratarInstalarFoto(p PedidoFoto) RespostaFoto {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.parado || p.Termo < n.termo {
-		return RespostaFoto{Termo: n.termo}
+		return RespostaFoto{Termo: n.termo, Recusou: true}
 	}
 	if p.Termo > n.termo || n.papel != Seguidor {
 		n.virarSeguidor(p.Termo)
 	}
 	n.lider = p.Lider
 	n.ultimoContato = time.Now()
+	n.contatoLider = n.ultimoContato
 	if p.IndiceFoto <= n.base {
 		return RespostaFoto{Termo: n.termo}
 	}
@@ -653,7 +803,9 @@ func (n *No) TratarInstalarFoto(p PedidoFoto) RespostaFoto {
 	if p.IndiceFoto > n.commit {
 		n.commit = p.IndiceFoto
 	}
-	n.persistir()
+	if !n.persistir() {
+		return RespostaFoto{Termo: n.termo, Recusou: true}
+	}
 	if p.IndiceFoto > n.aplicado {
 		n.fotoPendente, n.indicePend = p.Dados, p.IndiceFoto
 		n.avisarAplicar()
@@ -771,14 +923,20 @@ func (n *No) laçoAplicar() {
 	}
 }
 
-func (n *No) persistir() {
-
-	if err := n.armazem.Salvar(EstadoDuravel{Termo: n.termo, VotouEm: n.votouEm, Base: n.base, Foto: n.foto, Membros: n.membrosFoto, Enderecos: n.enderecosFoto}, n.log); err != nil {
-		if !n.parado {
-			n.parado = true
-			close(n.parar)
+func (n *No) persistir() bool {
+	err := n.armazem.Salvar(EstadoDuravel{Termo: n.termo, VotouEm: n.votouEm, Base: n.base, Foto: n.foto, Membros: n.membrosFoto, Enderecos: n.enderecosFoto}, n.log)
+	if err == nil {
+		return true
+	}
+	n.papel = Seguidor
+	if !n.parado {
+		n.parado = true
+		close(n.parar)
+		if n.aoFalhar != nil {
+			go n.aoFalhar(err)
 		}
 	}
+	return false
 }
 
 type Situacao struct {
