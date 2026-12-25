@@ -2,6 +2,11 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## Próxima versão
+
+- Acessibilidade: a página passa no axe (WCAG 2.1 AA) no celular e no computador, no claro e no escuro, e o CI barra qualquer problema novo.
+- Os campos do cliente têm nome, e a lista de eventos pode ser percorrida pelo teclado.
+
 ## 1.4.0 — 23/12/2026
 
 - Entrada e saída de nós pelo servidor HTTP, com o cluster rodando: `POST /membros`, `DELETE /membros/{id}` e `GET /membros`. Exige o segredo do cluster.
