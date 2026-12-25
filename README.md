@@ -44,6 +44,7 @@ Cada nó tem a própria loja e o próprio armazém. Os nós conversam pela mesma
 - **Compactação do log com fotografias**: a cada tantas entradas, o estado vira uma fotografia e o log encolhe. Um nó que ficou para trás recebe a fotografia inteira.
 - **Mudança de membros com o cluster rodando**: nós entram e saem um por vez (a mudança de um servidor só, da seção 4.1 da tese do Raft). A configuração é uma entrada do log e vale assim que chega ao log de cada nó; um nó novo começa vazio, recebe tudo do líder e só passa a votar quando entra na configuração; um líder removido continua até confirmar a própria saída e depois se afasta. Os testes trocam o cluster inteiro (1, 2, 3 → 3, 4, 5) sem parar de escrever, inclusive removendo o líder, e o verificador de linearizabilidade confere cerca de 900 operações feitas durante as mudanças. No servidor HTTP, o endereço de cada nó vai junto na entrada do log, então um nó novo entra sem lista nenhuma e quem reinicia não esquece ninguém.
 - **Pedidos sem duplicação**: cada pedido leva o cliente e um número de sequência. Se o cliente tenta de novo depois de um tempo esgotado e o pedido já tinha entrado no log, a cópia é ignorada. A tabela de pedidos vai junto na fotografia.
+- **Identidade de cada nó** com TLS 1.3 mútuo, opcional: um nó não consegue votar nem mandar entradas em nome de outro, e um certificado pode ser cancelado com o cluster rodando.
 - **Servidor HTTP** (`cmd/kvnode`): cada nó é um processo; escritas enviadas a um seguidor são redirecionadas ao líder.
 
 ## Testes
@@ -103,6 +104,22 @@ curl localhost:8002/membros
 ```
 
 Se os nós estão em máquinas diferentes, use `-url` para dizer o endereço que os outros enxergam. Depois de remover um nó, desligue o processo dele.
+
+### Com certificados
+
+O segredo viaja em texto puro. Fora da sua máquina, use TLS com os dois lados identificados ([decisão 11](docs/decisoes/0011-certificados.md)):
+
+```bash
+go build ./cmd/kvnode
+./kvnode certs -nos 1,2,3 -admin -enderecos localhost,192.168.0.11
+./kvnode -id 1 -addr :8001 -certs certs -pares 2=https://localhost:8002,3=https://localhost:8003
+
+curl -L --cacert certs/ca.crt -X PUT -d "Kubrick" https://localhost:8001/kv/diretor
+curl -L --cacert certs/ca.crt --cert certs/admin.crt --key certs/admin.key -X DELETE https://localhost:8001/membros/3
+./kvnode certs -revogar no3
+```
+
+Cada máquina precisa só do `ca.crt`, do par do próprio nó e do `revogados.txt`, se houver. Guarde o `ca.key` fora dos nós. Com `-so-identificados`, ler e gravar chaves também exige certificado, criado com `certs -cliente nome`.
 
 Chaves são texto e valores são bytes, de até 1 MB. `GET /saude` responde 200 quando o nó conhece um líder e 503 quando não, para usar com Docker ou um balanceador.
 

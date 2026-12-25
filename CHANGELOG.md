@@ -4,6 +4,7 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- **Segurança:** TLS 1.3 com os dois lados identificados (`-certs`). O certificado diz qual nó está falando, e um nó não consegue se passar por outro. `kvnode certs` cria e cancela certificados ([decisão 11](docs/decisoes/0011-certificados.md)).
 - **Correção de segurança do Raft:** com o disco falhando, um nó confirmava entradas, votos e fotografias que não tinha gravado. Agora recusa e o processo para.
 - **Correção:** valores acima de 1 MB eram cortados e a resposta era 200; agora é 413. Um envio interrompido gravava a metade que chegou; agora não grava nada.
 - **Correção:** valores binários voltavam trocados. Agora são guardados byte a byte.

@@ -2,3 +2,5 @@ web/raft.wasm
 dados/
 cobertura.out
 __pycache__/
+certs/
+/kvnode

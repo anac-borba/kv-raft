@@ -10,14 +10,17 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -28,7 +31,7 @@ import (
 
 type transporteHTTP struct {
 	endereco func(int) string
-	cliente  *http.Client
+	cliente  func(int) *http.Client
 	segredo  string
 }
 
@@ -65,7 +68,7 @@ func (t *transporteHTTP) chamar(para int, rota string, prazo time.Duration, pedi
 	if t.segredo != "" {
 		req.Header.Set(cabecalhoSegredo, t.segredo)
 	}
-	r, err := t.cliente.Do(req)
+	r, err := t.cliente(para).Do(req)
 	if err != nil {
 		return err
 	}
@@ -98,6 +101,9 @@ type opcoes struct {
 	entrar  bool
 	dados   string
 	segredo string
+	seg     *seguranca
+	// soIdentificados exige certificado também de quem lê e grava chaves.
+	soIdentificados bool
 }
 
 type servidor struct {
@@ -114,7 +120,7 @@ func novoServidor(op opcoes) (*servidor, error) {
 		enderecos[id] = u
 		pares = append(pares, id)
 	}
-	t := &transporteHTTP{endereco: func(id int) string { return s.no.Endereco(id) }, cliente: &http.Client{}, segredo: op.segredo}
+	t := &transporteHTTP{endereco: func(id int) string { return s.no.Endereco(id) }, cliente: clientes(op.seg), segredo: op.segredo}
 	cfg := raft.ConfigPadrao()
 	cfg.Entrar, cfg.Enderecos = op.entrar, enderecos
 	base := filepath.Join(op.dados, fmt.Sprintf("no%d", op.id))
@@ -134,12 +140,36 @@ func novoServidor(op opcoes) (*servidor, error) {
 	return s, nil
 }
 
-func ler[P, R any](limite int64, tratar func(P) R) http.HandlerFunc {
+func clientes(seg *seguranca) func(int) *http.Client {
+	if seg == nil {
+		c := &http.Client{}
+		return func(int) *http.Client { return c }
+	}
+	var mu sync.Mutex
+	por := map[int]*http.Client{}
+	return func(id int) *http.Client {
+		mu.Lock()
+		defer mu.Unlock()
+		if por[id] == nil {
+			por[id] = seg.cliente(id)
+		}
+		return por[id]
+	}
+}
+
+// ler decodifica a mensagem e, com certificados, confere que o remetente é o nó que ela diz ser.
+func ler[P, R any](seg *seguranca, limite int64, de func(P) int, tratar func(P) R) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var p P
 		if json.NewDecoder(io.LimitReader(r.Body, limite)).Decode(&p) != nil {
 			http.Error(w, "pedido inválido", http.StatusBadRequest)
 			return
+		}
+		if seg != nil {
+			if _, id := seg.quem(r); id != de(p) {
+				http.Error(w, "o certificado é de outro nó", http.StatusForbidden)
+				return
+			}
 		}
 		responder(w, tratar(p))
 	}
@@ -152,15 +182,15 @@ func responder(w http.ResponseWriter, v any) {
 
 func (s *servidor) rotas() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /raft/voto", soDoCluster(s.op.segredo, ler(1<<16, s.no.TratarPedidoVoto)))
-	mux.HandleFunc("POST /raft/anexar", soDoCluster(s.op.segredo, ler(maxAnexar, s.no.TratarAnexar)))
-	mux.HandleFunc("POST /raft/foto", soDoCluster(s.op.segredo, ler(maxFoto, s.no.TratarInstalarFoto)))
+	mux.HandleFunc("POST /raft/voto", s.entreNos(ler(s.op.seg, 1<<16, func(p raft.PedidoVoto) int { return p.Candidato }, s.no.TratarPedidoVoto)))
+	mux.HandleFunc("POST /raft/anexar", s.entreNos(ler(s.op.seg, maxAnexar, func(p raft.PedidoAnexar) int { return p.Lider }, s.no.TratarAnexar)))
+	mux.HandleFunc("POST /raft/foto", s.entreNos(ler(s.op.seg, maxFoto, func(p raft.PedidoFoto) int { return p.Lider }, s.no.TratarInstalarFoto)))
 	mux.HandleFunc("GET /saude", s.saude)
 	mux.HandleFunc("GET /estado", func(w http.ResponseWriter, r *http.Request) { responder(w, s.no.Situacao()) })
 	mux.HandleFunc("GET /membros", func(w http.ResponseWriter, r *http.Request) { responder(w, s.membros()) })
 	mux.HandleFunc("POST /membros", s.administrar(s.adicionar))
 	mux.HandleFunc("DELETE /membros/{id}", s.administrar(s.remover))
-	mux.HandleFunc("/kv/{chave}", s.chave)
+	mux.HandleFunc("/kv/{chave}", s.identificado(s.chave))
 	return mux
 }
 
@@ -188,7 +218,35 @@ func (s *servidor) membros() []membro {
 	return l
 }
 
+func (s *servidor) comPapel(h http.HandlerFunc, papeis ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if papel, _ := s.op.seg.quem(r); !slices.Contains(papeis, papel) {
+			http.Error(w, "este pedido precisa de um certificado de "+strings.Join(papeis, " ou "), http.StatusForbidden)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// entreNos recusa antes de ler o corpo, que pode ter centenas de megabytes.
+func (s *servidor) entreNos(h http.HandlerFunc) http.HandlerFunc {
+	if s.op.seg != nil {
+		h = s.comPapel(h, "no")
+	}
+	return soDoCluster(s.op.segredo, h)
+}
+
+func (s *servidor) identificado(h http.HandlerFunc) http.HandlerFunc {
+	if s.op.seg == nil || !s.op.soIdentificados {
+		return h
+	}
+	return s.comPapel(h, "cliente", "admin")
+}
+
 func (s *servidor) administrar(h http.HandlerFunc) http.HandlerFunc {
+	if s.op.seg != nil {
+		return soDoCluster(s.op.segredo, s.comPapel(h, "admin"))
+	}
 	if s.op.segredo == "" {
 		return func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "defina KVRAFT_SEGREDO para mudar os membros do cluster", http.StatusForbidden)
@@ -216,6 +274,10 @@ func (s *servidor) adicionar(w http.ResponseWriter, r *http.Request) {
 	base, err := lerURL(m.URL)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.op.seg != nil && !strings.HasPrefix(base, "https://") {
+		http.Error(w, "este cluster usa certificados; o endereço precisa ser https", http.StatusBadRequest)
 		return
 	}
 	s.mudar(w, r, func() (uint64, error) { return s.no.AdicionarMembro(m.ID, base) })
@@ -323,12 +385,20 @@ func lerPares(txt string) (map[int]string, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "certs" {
+		if err := comandoCerts(os.Args[2:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
+			log.Fatal(err)
+		}
+		return
+	}
 	id := flag.Int("id", 1, "identificador deste nó (inteiro a partir de 1)")
 	addr := flag.String("addr", ":8001", "endereço em que este nó ouve")
 	publico := flag.String("url", "", "endereço que os outros nós usam para chegar aqui (padrão: http://localhost + porta)")
 	paresTxt := flag.String("pares", "", "outros nós: id=url separados por vírgula")
 	entrar := flag.Bool("entrar", false, "começa vazio e espera ser adicionado a um cluster que já existe")
 	dados := flag.String("dados", "dados", "pasta onde o estado durável é gravado")
+	pastaCerts := flag.String("certs", "", "pasta com ca.crt e o certificado deste nó; liga TLS com os dois lados identificados")
+	soIdentificados := flag.Bool("so-identificados", false, "com -certs, só lê e grava chaves para quem tem certificado")
 	flag.Parse()
 
 	pares, err := lerPares(*paresTxt)
@@ -344,16 +414,32 @@ func main() {
 			log.Fatal(err)
 		}
 		*publico = "http://localhost:" + porta
+		if *pastaCerts != "" {
+			*publico = "https://localhost:" + porta
+		}
 	}
 	base, err := lerURL(*publico)
 	if err != nil {
 		log.Fatal(err)
 	}
+	var seg *seguranca
+	if *pastaCerts != "" {
+		if seg, err = abrirSeguranca(*pastaCerts, *id); err != nil {
+			log.Fatal(err)
+		}
+		for _, u := range append(slices.Collect(maps.Values(pares)), base) {
+			if !strings.HasPrefix(u, "https://") {
+				log.Fatalf("com -certs, todos os endereços precisam ser https: %s", u)
+			}
+		}
+	} else if *soIdentificados {
+		log.Fatal("-so-identificados precisa de -certs")
+	}
 	segredo := os.Getenv("KVRAFT_SEGREDO")
-	if segredo == "" {
+	if segredo == "" && seg == nil {
 		log.Print("aviso: KVRAFT_SEGREDO não definido; as mensagens entre nós não são verificadas e os membros não podem mudar")
 	}
-	s, err := novoServidor(opcoes{id: *id, url: base, pares: pares, entrar: *entrar, dados: *dados, segredo: segredo})
+	s, err := novoServidor(opcoes{id: *id, url: base, pares: pares, entrar: *entrar, dados: *dados, segredo: segredo, seg: seg, soIdentificados: *soIdentificados})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -373,7 +459,12 @@ func main() {
 	}()
 	s.no.Iniciar()
 	log.Printf("nó %d ouvindo em %s", *id, *addr)
-	if err := h.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	ouvir := h.ListenAndServe
+	if seg != nil {
+		h.TLSConfig = seg.servidor()
+		ouvir = func() error { return h.ListenAndServeTLS("", "") }
+	}
+	if err := ouvir(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 	<-fim
