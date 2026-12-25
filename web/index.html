@@ -81,6 +81,7 @@ footer a{color:var(--tinta)}
     </div>
   </header>
 
+  <main>
   <div id="carregando">Carregando o cluster…</div>
   <div id="app" hidden>
     <div class="rede"><svg id="fios"></svg><div class="nos" id="nos"></div></div>
@@ -91,12 +92,13 @@ footer a{color:var(--tinta)}
 
     <div class="baixo">
       <div class="cartao"><h2>Cliente</h2>
-        <form id="form"><input id="chave" placeholder="Chave" value="filme" required><input id="valor" placeholder="Valor" value="Solaris"><button class="escuro" type="submit">Escrever</button><button type="button" id="bLer">Ler</button></form>
+        <form id="form"><input id="chave" aria-label="Chave" placeholder="Chave" value="filme" required><input id="valor" aria-label="Valor" placeholder="Valor" value="Solaris"><button class="escuro" type="submit">Escrever</button><button type="button" id="bLer">Ler</button></form>
         <div id="saida"></div></div>
       <div class="cartao"><h2>Dados confirmados</h2><table id="dados"></table></div>
-      <div class="cartao"><h2>Eventos</h2><ul id="eventos"></ul></div>
+      <div class="cartao"><h2>Eventos</h2><ul id="eventos" tabindex="0" aria-label="Eventos"></ul></div>
     </div>
   </div>
+  </main>
   <footer>Código e testes em <a href="https://github.com/anac-borba/kv-raft">github.com/anac-borba/kv-raft</a> · Desenvolvido por Ana Clara Alcântara</footer>
 </div>
 <script src="wasm_exec.js"></script>

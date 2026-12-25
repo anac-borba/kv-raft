@@ -33,7 +33,7 @@ jobs:
           python-version: "3.12"
       - name: Testar a demonstração num navegador
         run: |
-          pip install playwright
+          pip install playwright axe-playwright-python
           python -m playwright install --with-deps chromium
           python scripts/testar_demo.py web
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
