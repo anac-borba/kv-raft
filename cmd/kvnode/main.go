@@ -377,6 +377,12 @@ func lerPares(txt string) (map[int]string, error) {
 		if err != nil || !ok {
 			return nil, fmt.Errorf("par inválido: %q", p)
 		}
+		if n < 1 {
+			return nil, fmt.Errorf("o identificador precisa ser 1 ou mais: %q", p)
+		}
+		if _, repetido := pares[n]; repetido {
+			return nil, fmt.Errorf("o nó %d aparece duas vezes em -pares", n)
+		}
 		if pares[n], err = lerURL(end); err != nil {
 			return nil, err
 		}
@@ -404,6 +410,12 @@ func main() {
 	pares, err := lerPares(*paresTxt)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *id < 1 {
+		log.Fatal("-id precisa ser 1 ou mais")
+	}
+	if _, eu := pares[*id]; eu {
+		log.Fatalf("-pares lista os outros nós, e o %d é este", *id)
 	}
 	if *entrar && len(pares) > 0 {
 		log.Fatal("use -entrar sem -pares: o nó novo recebe a lista do líder")
