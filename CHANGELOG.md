@@ -4,6 +4,8 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- Chaves divididas entre vários clusters, com `cmd/roteador` e faixas que mudam de grupo com o banco no ar ([decisão 12](docs/decisoes/0012-divisao-em-grupos.md)).
+- `GET /mudancas`, `GET /retrato` e `cmd/espelho`, para outros sistemas acompanharem cada escrita ([decisão 13](docs/decisoes/0013-publicar-mudancas.md)).
 - **Correção:** `-pares` com o mesmo nó duas vezes, com o próprio nó ou com identificador menor que 1 era aceito, e a conta da maioria saía errada. Agora o nó não liga e diz o motivo.
 - **Segurança:** TLS 1.3 com os dois lados identificados (`-certs`). O certificado diz qual nó está falando, e um nó não consegue se passar por outro. `kvnode certs` cria e cancela certificados ([decisão 11](docs/decisoes/0011-certificados.md)).
 - **Correção de segurança do Raft:** com o disco falhando, um nó confirmava entradas, votos e fotografias que não tinha gravado. Agora recusa e o processo para.

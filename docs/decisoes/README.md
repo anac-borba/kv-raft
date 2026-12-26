@@ -13,3 +13,5 @@ Registro das principais escolhas do projeto, no formato de ADR (Architecture Dec
 9. [Log em disco só com acréscimos](0009-log-anexado.md)
 10. [Pré-votação e líder que se afasta](0010-pre-votacao.md)
 11. [Certificados para provar quem está falando](0011-certificados.md)
+12. [Dividir as chaves entre grupos](0012-divisao-em-grupos.md)
+13. [Publicar cada mudança](0013-publicar-mudancas.md)

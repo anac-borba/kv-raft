@@ -45,6 +45,8 @@ Cada nó tem a própria loja e o próprio armazém. Os nós conversam pela mesma
 - **Mudança de membros com o cluster rodando**: nós entram e saem um por vez (a mudança de um servidor só, da seção 4.1 da tese do Raft). A configuração é uma entrada do log e vale assim que chega ao log de cada nó; um nó novo começa vazio, recebe tudo do líder e só passa a votar quando entra na configuração; um líder removido continua até confirmar a própria saída e depois se afasta. Os testes trocam o cluster inteiro (1, 2, 3 → 3, 4, 5) sem parar de escrever, inclusive removendo o líder, e o verificador de linearizabilidade confere cerca de 900 operações feitas durante as mudanças. No servidor HTTP, o endereço de cada nó vai junto na entrada do log, então um nó novo entra sem lista nenhuma e quem reinicia não esquece ninguém.
 - **Pedidos sem duplicação**: cada pedido leva o cliente e um número de sequência. Se o cliente tenta de novo depois de um tempo esgotado e o pedido já tinha entrado no log, a cópia é ignorada. A tabela de pedidos vai junto na fotografia.
 - **Identidade de cada nó** com TLS 1.3 mútuo, opcional: um nó não consegue votar nem mandar entradas em nome de outro, e um certificado pode ser cancelado com o cluster rodando.
+- **Chaves divididas entre grupos** (sharding): cada grupo é um cluster Raft, e uma faixa de chaves passa de um para outro com o banco no ar, sem perder escrita, mesmo que quem move caia no meio ([decisão 12](docs/decisoes/0012-divisao-em-grupos.md)).
+- **Publicação de mudanças** (CDC): outros sistemas acompanham cada escrita confirmada, na ordem, e continuam do mesmo ponto quando o líder troca ([decisão 13](docs/decisoes/0013-publicar-mudancas.md)).
 - **Servidor HTTP** (`cmd/kvnode`): cada nó é um processo; escritas enviadas a um seguidor são redirecionadas ao líder.
 
 ## Testes
@@ -72,11 +74,23 @@ Os testes acima conferem casos específicos. Para conferir a garantia inteira, [
 
 Para saber se o teste pega erro de verdade, quebrei o código de propósito: com leituras que não confirmam a liderança, o teste falhou em todas as rodadas. Com o código certo, passa.
 
+`TestLinearizavelMudandoFaixasComFalhas` faz o mesmo com três grupos, enquanto as faixas mudam de lugar e quem as move cai de propósito em qualquer passo. Ao lado, uma cópia do banco é montada só com as mudanças publicadas, e no fim as duas precisam ser iguais. Também quebrei essa parte de cinco jeitos, e cada um é pego por algum teste.
+
 ## Desempenho
 
 ![Vazão e latência](docs/bench.png)
 
 No cluster simulado, com 1 a 5 ms de atraso por mensagem, 3 nós chegam a cerca de **5.300 escritas e 10.400 leituras por segundo** com 64 clientes. As leituras escalam melhor porque o ReadIndex não grava nada no log. As escritas ficam mais lentas com 5 nós, porque cada uma espera a resposta de 3 nós em vez de 2. Para repetir: `go run ./cmd/bench`.
+
+Dividir as chaves aumenta a vazão de escrita:
+
+| Grupos de 3 nós | Escritas por segundo |
+| --- | --- |
+| 1 | 976 |
+| 2 | 1.848 |
+| 4 | 3.298 |
+
+A medição usa 256 clientes, 5 a 15 ms de atraso por mensagem e no máximo 16 entradas por envio, para que o limite seja a rede, e não o processador da máquina de teste. Para repetir: `go run ./cmd/bench grupos`.
 
 ## Rodar
 
@@ -105,6 +119,30 @@ curl localhost:8002/membros
 
 Se os nós estão em máquinas diferentes, use `-url` para dizer o endereço que os outros enxergam. Depois de remover um nó, desligue o processo dele.
 
+### Com as chaves divididas
+
+Ligue um cluster pequeno para guardar o mapa e um para cada grupo, todos com o mesmo segredo. O roteador fica na frente:
+
+```bash
+go run ./cmd/roteador -addr :8000 -registro http://localhost:9001 -grupos "1=http://localhost:8001,http://localhost:8002;2=http://localhost:8011,http://localhost:8012"
+
+curl -X POST -H "X-Cluster-Segredo: $KVRAFT_SEGREDO" localhost:8000/iniciar/1
+curl -X POST -H "X-Cluster-Segredo: $KVRAFT_SEGREDO" localhost:8000/equilibrar
+curl -X PUT -d "Kubrick" localhost:8000/kv/diretor
+curl localhost:8000/mapa
+```
+
+O grupo de `/iniciar` fica com tudo o que já guardava, então dá para dividir um banco que já existe.
+
+### Acompanhar as mudanças
+
+```bash
+curl "localhost:8001/mudancas?desde=0&esperar=25"
+go run ./cmd/espelho -grupos "1=http://localhost:8001,http://localhost:8002" -pasta mudancas
+```
+
+O espelho grava uma linha JSON por mudança e lembra onde parou. É o mesmo tipo de arquivo que o meu [armazém de dados](https://github.com/anac-borba/armazem-de-dados) recebe.
+
 ### Com certificados
 
 O segredo viaja em texto puro. Fora da sua máquina, use TLS com os dois lados identificados ([decisão 11](docs/decisoes/0011-certificados.md)):
@@ -127,10 +165,13 @@ Chaves são texto e valores são bytes, de até 1 MB. `GET /saude` responde 200 
 
 - `raft/`: o algoritmo (eleição, replicação, persistência)
 - `kv/`: a máquina de estados chave-valor
+- `grupos/`: a divisão das chaves entre clusters
 - `lin/`: o verificador de linearizabilidade
 - `cmd/bench/`: a medição de vazão e latência
 - `sim/`: cluster em memória com rede simulada, usado nos testes e na demonstração
 - `cmd/kvnode/`: servidor HTTP de um nó
+- `cmd/roteador/`: manda cada chave ao grupo certo
+- `cmd/espelho/`: acompanha as mudanças e grava em arquivo
 - `cmd/wasm/` e `web/`: demonstração no navegador
 
 ## Decisões técnicas

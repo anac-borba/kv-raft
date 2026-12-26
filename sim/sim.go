@@ -19,6 +19,7 @@ type Opcoes struct {
 	AtrasoMin, AtrasoMax time.Duration
 	Raft                 raft.Config
 	LimiteLog            int
+	LimiteMudancas       int
 }
 
 type membro struct {
@@ -97,7 +98,7 @@ func (c *Cluster) ligarNo(id int) {
 		panic(err)
 	}
 	loja.Conectar(n)
-	loja.LimiteLog = c.op.LimiteLog
+	loja.LimiteLog, loja.LimiteMudancas = c.op.LimiteLog, c.op.LimiteMudancas
 	n.AoRestaurar(loja.Restaurar)
 	n.AoMudar(func(e raft.Evento) {
 		if e.Papel == raft.Lider {
@@ -258,6 +259,13 @@ func (c *Cluster) Lider() int {
 		}
 	}
 	return melhor
+}
+
+// Loja devolve o banco de um nó.
+func (c *Cluster) Loja(id int) *kv.Loja {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.membros[id].loja
 }
 
 func (c *Cluster) Executar(cmd kv.Comando, limite time.Duration) (kv.Resultado, int, error) {

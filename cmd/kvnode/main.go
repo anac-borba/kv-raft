@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -95,13 +96,14 @@ func (t *transporteHTTP) InstalarFoto(para int, p raft.PedidoFoto) (r raft.Respo
 }
 
 type opcoes struct {
-	id      int
-	url     string
-	pares   map[int]string
-	entrar  bool
-	dados   string
-	segredo string
-	seg     *seguranca
+	id       int
+	url      string
+	pares    map[int]string
+	entrar   bool
+	dados    string
+	segredo  string
+	seg      *seguranca
+	mudancas int
 	// soIdentificados exige certificado também de quem lê e grava chaves.
 	soIdentificados bool
 }
@@ -134,7 +136,7 @@ func novoServidor(op opcoes) (*servidor, error) {
 	}
 	s.no = no
 	s.loja.Conectar(no)
-	s.loja.LimiteLog = 1000
+	s.loja.LimiteLog, s.loja.LimiteMudancas = 1000, op.mudancas
 	no.AoRestaurar(s.loja.Restaurar)
 	no.AoMudar(func(e raft.Evento) { log.Printf("nó %d agora é %s no termo %d", e.No, e.Papel, e.Termo) })
 	return s, nil
@@ -191,6 +193,9 @@ func (s *servidor) rotas() http.Handler {
 	mux.HandleFunc("POST /membros", s.administrar(s.adicionar))
 	mux.HandleFunc("DELETE /membros/{id}", s.administrar(s.remover))
 	mux.HandleFunc("/kv/{chave}", s.identificado(s.chave))
+	mux.HandleFunc("GET /mudancas", s.identificado(s.mudancas))
+	mux.HandleFunc("GET /retrato", s.identificado(func(w http.ResponseWriter, r *http.Request) { responder(w, s.loja.Retrato()) }))
+	mux.HandleFunc("POST /grupo", s.administrar(s.comandoDeGrupo))
 	return mux
 }
 
@@ -347,6 +352,10 @@ func (s *servidor) chave(w http.ResponseWriter, r *http.Request) {
 		s.irAoLider(w, r)
 		return
 	}
+	if errors.Is(err, kv.ErrFora) {
+		http.Error(w, err.Error(), http.StatusMisdirectedRequest)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
@@ -390,6 +399,56 @@ func lerPares(txt string) (map[int]string, error) {
 	return pares, nil
 }
 
+// mudancas entrega o que foi confirmado depois de ?desde=. Com ?esperar=, segura a resposta até aparecer algo novo.
+func (s *servidor) mudancas(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	numero := func(nome string, padrao, maximo uint64) (uint64, bool) {
+		if q.Get(nome) == "" {
+			return padrao, true
+		}
+		n, err := strconv.ParseUint(q.Get(nome), 10, 64)
+		return min(n, maximo), err == nil
+	}
+	desde, a := numero("desde", 0, math.MaxUint64)
+	limite, b := numero("limite", 500, 5000)
+	esperar, c := numero("esperar", 0, 30)
+	if !a || !b || !c {
+		http.Error(w, "desde, limite e esperar são números a partir de 0", http.StatusBadRequest)
+		return
+	}
+	ctx, cancelar := context.WithTimeout(r.Context(), time.Duration(esperar)*time.Second)
+	defer cancelar()
+	ms, err := s.loja.Mudancas(ctx, desde, int(limite))
+	if err != nil {
+		http.Error(w, err.Error()+" (GET /retrato)", http.StatusGone)
+		return
+	}
+	if ms == nil {
+		ms = []kv.Mudanca{}
+	}
+	responder(w, ms)
+}
+
+// comandoDeGrupo recebe do roteador os comandos que dividem as chaves entre os grupos.
+func (s *servidor) comandoDeGrupo(w http.ResponseWriter, r *http.Request) {
+	var c kv.Comando
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAnexar)).Decode(&c); err != nil ||
+		!slices.Contains([]string{"get", "trocar", "particionar", "soltar", "receber", "esquecer"}, c.Op) {
+		http.Error(w, "comando de grupo inválido", http.StatusBadRequest)
+		return
+	}
+	res, err := s.loja.Executar(c, 5*time.Second)
+	if errors.Is(err, kv.ErrNaoLider) {
+		s.irAoLider(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	responder(w, res)
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "certs" {
 		if err := comandoCerts(os.Args[2:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
@@ -405,6 +464,7 @@ func main() {
 	dados := flag.String("dados", "dados", "pasta onde o estado durável é gravado")
 	pastaCerts := flag.String("certs", "", "pasta com ca.crt e o certificado deste nó; liga TLS com os dois lados identificados")
 	soIdentificados := flag.Bool("so-identificados", false, "com -certs, só lê e grava chaves para quem tem certificado")
+	mudancas := flag.Int("mudancas", 5000, "quantas mudanças ficam guardadas para GET /mudancas; 0 desliga; use o mesmo número em todos os nós")
 	flag.Parse()
 
 	pares, err := lerPares(*paresTxt)
@@ -451,7 +511,7 @@ func main() {
 	if segredo == "" && seg == nil {
 		log.Print("aviso: KVRAFT_SEGREDO não definido; as mensagens entre nós não são verificadas e os membros não podem mudar")
 	}
-	s, err := novoServidor(opcoes{id: *id, url: base, pares: pares, entrar: *entrar, dados: *dados, segredo: segredo, seg: seg, soIdentificados: *soIdentificados})
+	s, err := novoServidor(opcoes{id: *id, url: base, pares: pares, entrar: *entrar, dados: *dados, segredo: segredo, seg: seg, soIdentificados: *soIdentificados, mudancas: *mudancas})
 	if err != nil {
 		log.Fatal(err)
 	}

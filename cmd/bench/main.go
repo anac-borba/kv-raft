@@ -51,6 +51,13 @@ func medir(nos, clientes int, op string, dur time.Duration) (float64, time.Durat
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "grupos" {
+		fmt.Println("grupos,escritas_por_s")
+		for _, n := range []int{1, 2, 4} {
+			fmt.Printf("%d,%.0f\n", n, medirGrupos(n, 256, 4*time.Second))
+		}
+		return
+	}
 	fmt.Println("nos,clientes,operacao,ops_por_s,p50_ms,p99_ms")
 	for _, nos := range []int{3, 5} {
 		for _, cli := range []int{1, 4, 16, 64} {

@@ -44,6 +44,8 @@ Each node has its own store and storage. Nodes talk through the same transport i
 - **Log compaction with snapshots**: every so many entries, the state becomes a snapshot and the log shrinks. A node that fell behind receives the whole snapshot.
 - **Membership changes while running**: nodes join and leave one at a time (the single-server change from section 4.1 of the Raft dissertation). The configuration is a log entry and takes effect as soon as it reaches each node's log; a new node starts empty, gets everything from the leader and only votes once it is in the configuration; a removed leader keeps going until its own removal is committed, then steps down. The tests replace the whole cluster (1, 2, 3 → 3, 4, 5) while writing, including removing the leader, and the linearizability checker verifies about 900 operations made during the changes. In the HTTP server, each node's address travels in the log entry, so a new node joins without any list and a restarted node forgets no one.
 - **No duplicate requests**: each request carries a client id and a sequence number. If the client retries after a timeout and the request was already in the log, the copy is ignored. The request table is saved in the snapshot.
+- **Sharding**: each group is a whole Raft cluster, and a range of keys moves from one to another while the database is running, without losing a write, even if whoever moves it crashes halfway ([decision 12](docs/decisoes/0012-divisao-em-grupos.md), in Portuguese).
+- **Change data capture**: other systems follow every confirmed write, in order, and carry on from the same point when the leader changes ([decision 13](docs/decisoes/0013-publicar-mudancas.md), in Portuguese).
 - **HTTP server** (`cmd/kvnode`): each node is a process, and writes sent to a follower are redirected to the leader.
 
 ## Tests
@@ -68,11 +70,15 @@ The tests above check specific cases. To check the whole guarantee, [`lin/`](lin
 
 To make sure the test catches real bugs, I broke the code on purpose: with reads that skip the leadership check, the test failed in every run. With the correct code, it passes.
 
+`TestLinearizavelMudandoFaixasComFalhas` does the same with three groups while key ranges move and whoever moves them crashes on purpose at any step. A copy built only from the published changes must match the database at the end.
+
 ## Performance
 
 ![Throughput and latency](docs/bench.png)
 
 On the simulated cluster, with 1 to 5 ms of delay per message, 3 nodes reach about **5,300 writes and 10,400 reads per second** with 64 clients. Reads scale better because ReadIndex writes nothing to the log. Writes slow down with 5 nodes, because each one waits for 3 nodes instead of 2. To reproduce: `go run ./cmd/bench`.
+
+Sharding raises write throughput: 976 writes per second with one group of 3 nodes, 1,848 with two and 3,298 with four (256 clients, 5 to 15 ms of delay, at most 16 entries per message). To reproduce: `go run ./cmd/bench grupos`.
 
 ## Run
 
@@ -109,6 +115,8 @@ If the nodes run on different machines, use `-url` to set the address the others
 - `cmd/bench/`: the throughput and latency benchmark
 - `sim/`: in-memory cluster with a simulated network, used by the tests and the demo
 - `cmd/kvnode/`: HTTP server for one node
+- `grupos/` and `cmd/roteador/`: sharding and the router
+- `cmd/espelho/`: follows the changes and writes them to a file
 - `cmd/wasm/` and `web/`: browser demo
 
 ## Technical decisions

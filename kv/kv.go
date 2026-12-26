@@ -14,6 +14,7 @@ var (
 	ErrNaoLider = errors.New("este nó não é o líder")
 	ErrTempo    = errors.New("tempo esgotado esperando a confirmação")
 	ErrPerdeu   = errors.New("a liderança mudou antes da confirmação")
+	ErrFora     = errors.New("esta chave pertence a outro grupo")
 )
 
 type Comando struct {
@@ -23,6 +24,10 @@ type Comando struct {
 
 	Cliente string `json:"cliente,omitempty"`
 	Seq     uint64 `json:"seq,omitempty"`
+
+	Antes string `json:"antes,omitempty"`
+	Faixa int    `json:"faixa,omitempty"`
+	Epoca uint64 `json:"epoca,omitempty"`
 }
 
 type texto string
@@ -52,16 +57,19 @@ type comandoJSON struct {
 	Valor   texto  `json:"valor,omitempty"`
 	Cliente string `json:"cliente,omitempty"`
 	Seq     uint64 `json:"seq,omitempty"`
+	Antes   texto  `json:"antes,omitempty"`
+	Faixa   int    `json:"faixa,omitempty"`
+	Epoca   uint64 `json:"epoca,omitempty"`
 }
 
 func (c Comando) MarshalJSON() ([]byte, error) {
-	return json.Marshal(comandoJSON{c.Op, c.Chave, texto(c.Valor), c.Cliente, c.Seq})
+	return json.Marshal(comandoJSON{c.Op, c.Chave, texto(c.Valor), c.Cliente, c.Seq, texto(c.Antes), c.Faixa, c.Epoca})
 }
 
 func (c *Comando) UnmarshalJSON(b []byte) error {
 	var j comandoJSON
 	err := json.Unmarshal(b, &j)
-	*c = Comando{j.Op, j.Chave, string(j.Valor), j.Cliente, j.Seq}
+	*c = Comando{j.Op, j.Chave, string(j.Valor), j.Cliente, j.Seq, string(j.Antes), j.Faixa, j.Epoca}
 	return err
 }
 
@@ -73,11 +81,17 @@ type ultimoPedido struct {
 type foto struct {
 	Dados    map[string]texto        `json:"dados"`
 	Clientes map[string]ultimoPedido `json:"clientes"`
+
+	Indice    uint64          `json:"indice,omitempty"`
+	Divisao   *divisao        `json:"divisao,omitempty"`
+	Historico *historicoSalvo `json:"historico,omitempty"`
 }
 
 type Resultado struct {
 	Valor  string
 	Existe bool
+
+	fora bool
 }
 
 type resultadoJSON struct {
@@ -92,7 +106,7 @@ func (r Resultado) MarshalJSON() ([]byte, error) {
 func (r *Resultado) UnmarshalJSON(b []byte) error {
 	var j resultadoJSON
 	err := json.Unmarshal(b, &j)
-	*r = Resultado{string(j.Valor), j.Existe}
+	*r = Resultado{Valor: string(j.Valor), Existe: j.Existe}
 	return err
 }
 
@@ -109,8 +123,14 @@ type Loja struct {
 	no       *raft.No
 	aplicado uint64
 
+	divisao   *divisao
+	historico historico
+
 	LimiteLog  int
 	ultimaFoto uint64
+
+	// LimiteMudancas é quantas mudanças ficam guardadas para quem acompanha o banco. Zero desliga.
+	LimiteMudancas int
 }
 
 func NovaLoja() *Loja {
@@ -123,6 +143,7 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.aplicado = indice
+	l.historico.comecar(indice)
 	var res Resultado
 	var c Comando
 	if len(cmd) > 0 && json.Unmarshal(cmd, &c) == nil {
@@ -131,13 +152,27 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 			res = u.Res
 			goto responder
 		}
+		if ehDeChave(c.Op) && !l.divisao.tem(c.Chave) {
+			res.fora = true
+			goto responder
+		}
 		switch c.Op {
 		case "put":
-			l.dados[c.Chave] = texto(c.Valor)
+			l.gravar(indice, c.Chave, c.Valor)
 			res = Resultado{Valor: c.Valor, Existe: true}
+		case "trocar":
+			atual := l.dados[c.Chave]
+			if res = (Resultado{Valor: string(atual)}); string(atual) == c.Antes {
+				l.gravar(indice, c.Chave, c.Valor)
+				res = Resultado{Valor: c.Valor, Existe: true}
+			}
 		case "del":
-			_, res.Existe = l.dados[c.Chave]
-			delete(l.dados, c.Chave)
+			if _, res.Existe = l.dados[c.Chave]; res.Existe {
+				delete(l.dados, c.Chave)
+				l.anotar(Mudanca{Indice: indice, Op: "del", Chave: c.Chave})
+			}
+		case "particionar", "soltar", "receber", "esquecer":
+			res = l.mudarDivisao(c)
 		case "get":
 			v, existe := l.dados[c.Chave]
 			res = Resultado{Valor: string(v), Existe: existe}
@@ -157,7 +192,7 @@ responder:
 	}
 	if l.LimiteLog > 0 && l.no != nil && indice-l.ultimaFoto >= uint64(l.LimiteLog) {
 		l.ultimaFoto = indice
-		f, _ := json.Marshal(foto{Dados: l.dados, Clientes: l.clientes})
+		f, _ := json.Marshal(foto{Dados: l.dados, Clientes: l.clientes, Indice: indice, Divisao: l.divisao, Historico: l.historico.salvar()})
 		l.no.Compactar(indice, f)
 	}
 }
@@ -176,7 +211,9 @@ func (l *Loja) Restaurar(b []byte) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.dados, l.clientes = f.Dados, f.Clientes
+	l.dados, l.clientes, l.divisao = f.Dados, f.Clientes, f.Divisao
+	l.historico.restaurar(f.Historico, f.Indice)
+	l.aplicado = max(l.aplicado, f.Indice)
 }
 
 func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
@@ -194,7 +231,11 @@ func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
 				l.mu.Lock()
 				if l.aplicado >= ri {
 					v, existe := l.dados[chave]
+					fora := !l.divisao.tem(chave)
 					l.mu.Unlock()
+					if fora {
+						return Resultado{}, ErrFora
+					}
 					return Resultado{Valor: string(v), Existe: existe}, nil
 				}
 				l.mu.Unlock()
@@ -239,6 +280,9 @@ func (l *Loja) Executar(c Comando, limite time.Duration) (Resultado, error) {
 	case r, ok := <-ch:
 		if !ok {
 			return Resultado{}, ErrPerdeu
+		}
+		if r.fora {
+			return Resultado{}, ErrFora
 		}
 		return r, nil
 	case <-time.After(limite):
