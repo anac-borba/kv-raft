@@ -101,5 +101,5 @@
   global.Monitor = { init: init, capture: capture, breadcrumb: crumb, setUser: function (id) { if (cfg) cfg.user = id; } };
 })(typeof window !== "undefined" ? window : globalThis);
 if (location.hostname === "anac-borba.github.io") {
-  Monitor.init({ endpoint: "https://monitor-de-erros.onrender.com/api/kv-raft-demo/events", private: true });
+  Monitor.init({ endpoint: "https://81a0hhino9.execute-api.us-east-2.amazonaws.com/api/kv-raft-demo/events", private: true });
 }
