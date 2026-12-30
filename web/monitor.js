@@ -3,6 +3,7 @@
  *   <script src="https://SEU-MONITOR/sdk.js"></script>
  *   <script>Monitor.init({ endpoint: "https://SEU-MONITOR/api/CHAVE/events", release: "1.0.0" })</script>
  * Com private: true, vai só o tipo do erro, a mensagem sem os trechos entre aspas e o ponto do código.
+ * Com speed: true, mede a velocidade da página e envia só os números, uma vez por visita.
  * Captura erros não tratados, promessas rejeitadas e o que você enviar com Monitor.capture(erro).
  */
 (function (global) {
@@ -65,6 +66,32 @@
     return s + (text ? " “" + text + "”" : "");
   }
 
+  function watch(type, each) {
+    try { new PerformanceObserver(function (l) { l.getEntries().forEach(each); }).observe({ type: type, buffered: true, durationThreshold: 40 }); } catch (e) {}
+  }
+
+  function speed() {
+    if (!global.PerformanceObserver) return;
+    var lcp, cls = 0, part = 0, first = 0, last = 0, slow = {}, done = false, nav = performance.getEntriesByType("navigation")[0];
+    watch("largest-contentful-paint", function (e) { lcp = e.startTime; });
+    watch("layout-shift", function (e) {
+      if (e.hadRecentInput) return;
+      if (part && e.startTime - last < 1000 && e.startTime - first < 5000) part += e.value; else { part = e.value; first = e.startTime; }
+      last = e.startTime; cls = Math.max(cls, part);
+    });
+    watch("event", function (e) { if (e.interactionId) slow[e.interactionId] = Math.max(slow[e.interactionId] || 0, e.duration); });
+    function finish() {
+      if (done || document.visibilityState !== "hidden" || lcp === undefined) return;
+      done = true;
+      var all = Object.keys(slow).map(function (k) { return slow[k]; }).sort(function (a, b) { return b - a; });
+      var body = { kind: "velocidade", lcp: Math.round(lcp), cls: Math.round(cls * 1000) / 1000 };
+      if (nav && nav.responseStart > 0) body.ttfb = Math.round(nav.responseStart);
+      if (all.length) body.inp = all[Math.min(all.length - 1, Math.floor(all.length / 50))];
+      navigator.sendBeacon && navigator.sendBeacon(cfg.endpoint, new Blob([JSON.stringify(body)], { type: "text/plain" }));
+    }
+    document.addEventListener("visibilitychange", finish, true);
+  }
+
   function init(options) {
     if (cfg) return;
     cfg = { endpoint: options.endpoint, release: options.release, user: options.user, sampleRate: options.sampleRate == null ? 1 : options.sampleRate, private: options.private === true };
@@ -79,6 +106,7 @@
       else if (cfg.private) capture(r);
       else capture(Object.assign(new Error(typeof r === "string" ? r : safe(r)), { name: "UnhandledRejection" }));
     });
+    if (options.speed === true) speed();
     if (cfg.private) return;
     document.addEventListener("click", function (ev) { var t = ev.target && ev.target.closest && ev.target.closest("button,a,[role=button],input"); if (t) crumb("clique", describe(t)); }, true);
     var push = history.pushState;
@@ -101,5 +129,5 @@
   global.Monitor = { init: init, capture: capture, breadcrumb: crumb, setUser: function (id) { if (cfg) cfg.user = id; } };
 })(typeof window !== "undefined" ? window : globalThis);
 if (location.hostname === "anac-borba.github.io") {
-  Monitor.init({ endpoint: "https://81a0hhino9.execute-api.us-east-2.amazonaws.com/api/kv-raft-demo/events", private: true });
+  Monitor.init({ endpoint: "https://81a0hhino9.execute-api.us-east-2.amazonaws.com/api/kv-raft-demo/events", private: true, speed: true });
 }
