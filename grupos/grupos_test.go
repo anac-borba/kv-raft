@@ -29,7 +29,7 @@ func (s simulado) Executar(c kv.Comando, limite time.Duration) (kv.Resultado, er
 			continue
 		}
 		r, err := s.Loja(id).Executar(c, min(time.Until(fim), 500*time.Millisecond))
-		if err == nil || errors.Is(err, kv.ErrFora) {
+		if err == nil || errors.Is(err, kv.ErrFora) || errors.As(err, new(*kv.Ocupada)) {
 			return r, err
 		}
 		ultimo = err

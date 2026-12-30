@@ -70,6 +70,12 @@ func (g *Remoto) Executar(c kv.Comando, limite time.Duration) (kv.Resultado, err
 			return kv.Resultado{}, nil
 		case r.StatusCode == http.StatusMisdirectedRequest:
 			return kv.Resultado{}, kv.ErrFora
+		case r.StatusCode == http.StatusLocked:
+			o := &kv.Ocupada{}
+			if err := json.Unmarshal(b, &o.Trava); err != nil {
+				return kv.Resultado{}, err
+			}
+			return kv.Resultado{}, o
 		case r.StatusCode == http.StatusServiceUnavailable:
 			ultimo = errors.New(strings.TrimSpace(string(b)))
 			if (c.Op == "put" || c.Op == "del") && !strings.Contains(ultimo.Error(), "sem líder") {

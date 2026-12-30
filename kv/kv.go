@@ -28,6 +28,8 @@ type Comando struct {
 	Antes string `json:"antes,omitempty"`
 	Faixa int    `json:"faixa,omitempty"`
 	Epoca uint64 `json:"epoca,omitempty"`
+
+	Tx *Transacao
 }
 
 type texto string
@@ -60,16 +62,18 @@ type comandoJSON struct {
 	Antes   texto  `json:"antes,omitempty"`
 	Faixa   int    `json:"faixa,omitempty"`
 	Epoca   uint64 `json:"epoca,omitempty"`
+
+	Tx *transacaoJSON `json:"tx,omitempty"`
 }
 
 func (c Comando) MarshalJSON() ([]byte, error) {
-	return json.Marshal(comandoJSON{c.Op, c.Chave, texto(c.Valor), c.Cliente, c.Seq, texto(c.Antes), c.Faixa, c.Epoca})
+	return json.Marshal(comandoJSON{c.Op, c.Chave, texto(c.Valor), c.Cliente, c.Seq, texto(c.Antes), c.Faixa, c.Epoca, c.Tx.paraJSON()})
 }
 
 func (c *Comando) UnmarshalJSON(b []byte) error {
 	var j comandoJSON
 	err := json.Unmarshal(b, &j)
-	*c = Comando{j.Op, j.Chave, string(j.Valor), j.Cliente, j.Seq, string(j.Antes), j.Faixa, j.Epoca}
+	*c = Comando{j.Op, j.Chave, string(j.Valor), j.Cliente, j.Seq, string(j.Antes), j.Faixa, j.Epoca, j.Tx.deJSON()}
 	return err
 }
 
@@ -85,13 +89,16 @@ type foto struct {
 	Indice    uint64          `json:"indice,omitempty"`
 	Divisao   *divisao        `json:"divisao,omitempty"`
 	Historico *historicoSalvo `json:"historico,omitempty"`
+
+	Transacoes *transacoes `json:"transacoes,omitempty"`
 }
 
 type Resultado struct {
 	Valor  string
 	Existe bool
 
-	fora bool
+	fora  bool
+	trava *Trava
 }
 
 type resultadoJSON struct {
@@ -123,8 +130,9 @@ type Loja struct {
 	no       *raft.No
 	aplicado uint64
 
-	divisao   *divisao
-	historico historico
+	divisao    *divisao
+	historico  historico
+	transacoes transacoes
 
 	LimiteLog  int
 	ultimaFoto uint64
@@ -134,7 +142,9 @@ type Loja struct {
 }
 
 func NovaLoja() *Loja {
-	return &Loja{dados: map[string]texto{}, clientes: map[string]ultimoPedido{}, esperas: map[uint64]espera{}}
+	l := &Loja{dados: map[string]texto{}, clientes: map[string]ultimoPedido{}, esperas: map[uint64]espera{}}
+	l.transacoes.preparar()
+	return l
 }
 
 func (l *Loja) Conectar(n *raft.No) { l.mu.Lock(); l.no = n; l.mu.Unlock() }
@@ -156,6 +166,11 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 			res.fora = true
 			goto responder
 		}
+		if ehDeChave(c.Op) {
+			if res.trava = l.transacoes.bloqueia(c.Op, c.Chave); res.trava != nil {
+				goto responder
+			}
+		}
 		switch c.Op {
 		case "put":
 			l.gravar(indice, c.Chave, c.Valor)
@@ -167,10 +182,9 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 				res = Resultado{Valor: c.Valor, Existe: true}
 			}
 		case "del":
-			if _, res.Existe = l.dados[c.Chave]; res.Existe {
-				delete(l.dados, c.Chave)
-				l.anotar(Mudanca{Indice: indice, Op: "del", Chave: c.Chave})
-			}
+			res.Existe = l.apagar(indice, c.Chave)
+		case "preparar", "terminar":
+			res = l.transacionar(indice, c)
 		case "particionar", "soltar", "receber", "esquecer":
 			res = l.mudarDivisao(c)
 		case "get":
@@ -192,7 +206,7 @@ responder:
 	}
 	if l.LimiteLog > 0 && l.no != nil && indice-l.ultimaFoto >= uint64(l.LimiteLog) {
 		l.ultimaFoto = indice
-		f, _ := json.Marshal(foto{Dados: l.dados, Clientes: l.clientes, Indice: indice, Divisao: l.divisao, Historico: l.historico.salvar()})
+		f, _ := json.Marshal(foto{Dados: l.dados, Clientes: l.clientes, Indice: indice, Divisao: l.divisao, Historico: l.historico.salvar(), Transacoes: &l.transacoes})
 		l.no.Compactar(indice, f)
 	}
 }
@@ -212,6 +226,11 @@ func (l *Loja) Restaurar(b []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.dados, l.clientes, l.divisao = f.Dados, f.Clientes, f.Divisao
+	l.transacoes = transacoes{}
+	if f.Transacoes != nil {
+		l.transacoes = *f.Transacoes
+	}
+	l.transacoes.preparar()
 	l.historico.restaurar(f.Historico, f.Indice)
 	l.aplicado = max(l.aplicado, f.Indice)
 }
@@ -231,10 +250,13 @@ func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
 				l.mu.Lock()
 				if l.aplicado >= ri {
 					v, existe := l.dados[chave]
-					fora := !l.divisao.tem(chave)
+					fora, trava := !l.divisao.tem(chave), l.transacoes.bloqueia("get", chave)
 					l.mu.Unlock()
 					if fora {
 						return Resultado{}, ErrFora
+					}
+					if trava != nil {
+						return Resultado{}, &Ocupada{*trava}
 					}
 					return Resultado{Valor: string(v), Existe: existe}, nil
 				}
@@ -283,6 +305,9 @@ func (l *Loja) Executar(c Comando, limite time.Duration) (Resultado, error) {
 		}
 		if r.fora {
 			return Resultado{}, ErrFora
+		}
+		if r.trava != nil {
+			return Resultado{}, &Ocupada{*r.trava}
 		}
 		return r, nil
 	case <-time.After(limite):

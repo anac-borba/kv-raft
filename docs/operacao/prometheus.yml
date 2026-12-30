@@ -1,0 +1,6 @@
+rule_files: [alertas.yml]
+scrape_configs:
+  - job_name: kvraft
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["localhost:8001", "localhost:8002", "localhost:8003"]

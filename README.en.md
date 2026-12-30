@@ -46,6 +46,9 @@ Each node has its own store and storage. Nodes talk through the same transport i
 - **No duplicate requests**: each request carries a client id and a sequence number. If the client retries after a timeout and the request was already in the log, the copy is ignored. The request table is saved in the snapshot.
 - **Sharding**: each group is a whole Raft cluster, and a range of keys moves from one to another while the database is running, without losing a write, even if whoever moves it crashes halfway ([decision 12](docs/decisoes/0012-divisao-em-grupos.md), in Portuguese).
 - **Change data capture**: other systems follow every confirmed write, in order, and carry on from the same point when the leader changes ([decision 13](docs/decisoes/0013-publicar-mudancas.md), in Portuguese).
+- **Transactions across groups**: writes to different clusters all at once, or not at all. If the coordinator crashes, the next client finishes the job ([decision 14, in Portuguese](docs/decisoes/0014-transacoes.md)).
+- **Metrics and a health page**: `/metrics` in Prometheus format and `/painel` for the whole cluster, with no dependencies.
+- **TLA+ models** of Raft and of the transactions in [`tla/`](tla), checked on every push. The script also removes four rules, one at a time, and requires the checker to find the resulting error.
 - **HTTP server** (`cmd/kvnode`): each node is a process, and writes sent to a follower are redirected to the leader.
 
 ## Tests

@@ -4,6 +4,9 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- Transações entre grupos, com `POST /transacao` no roteador ([decisão 14](docs/decisoes/0014-transacoes.md)).
+- `GET /metrics` no formato do Prometheus e `GET /painel` com a saúde do cluster ([decisão 15](docs/decisoes/0015-metricas.md)).
+- Modelos em TLA+ do Raft e das transações, conferidos a cada mudança ([decisão 16](docs/decisoes/0016-tla.md)).
 - Chaves divididas entre vários clusters, com `cmd/roteador` e faixas que mudam de grupo com o banco no ar ([decisão 12](docs/decisoes/0012-divisao-em-grupos.md)).
 - `GET /mudancas`, `GET /retrato` e `cmd/espelho`, para outros sistemas acompanharem cada escrita ([decisão 13](docs/decisoes/0013-publicar-mudancas.md)).
 - **Correção:** `-pares` com o mesmo nó duas vezes, com o próprio nó ou com identificador menor que 1 era aceito, e a conta da maioria saía errada. Agora o nó não liga e diz o motivo.

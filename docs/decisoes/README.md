@@ -15,3 +15,6 @@ Registro das principais escolhas do projeto, no formato de ADR (Architecture Dec
 11. [Certificados para provar quem está falando](0011-certificados.md)
 12. [Dividir as chaves entre grupos](0012-divisao-em-grupos.md)
 13. [Publicar cada mudança](0013-publicar-mudancas.md)
+14. [Transações entre grupos](0014-transacoes.md)
+15. [Métricas e painel sem biblioteca de fora](0015-metricas.md)
+16. [Conferir os protocolos com TLA+](0016-tla.md)

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saúde do cluster · KV Raft</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f1ee;--tinta:#1d1d22;--fraco:#5f5e67;--cartao:#fff;--lilas:#8f86d9;--erro:#b8432f;--borda:#e4e2ea;--forte:#1d1d22;--sobre:#fff;--sobre-fraco:#b5b3bd;--mono:ui-monospace,'JetBrains Mono',monospace}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0c10;--tinta:#f2f1f6;--fraco:#a09eab;--cartao:#17181e;--lilas:#a79ff0;--erro:#f08672;--borda:#30313b;--forte:#f2f1f6;--sobre:#14151a;--sobre-fraco:#5d5b66}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tinta);font:15px/1.5 Inter,system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:44px 28px 60px}
+h1{font-size:34px;line-height:1.15;letter-spacing:-.02em;margin:0 0 6px;text-wrap:balance}
+.sub{margin:0;color:var(--fraco)}
+.escritas{margin:32px 0 28px;background:var(--cartao);border-radius:18px;padding:20px 22px}
+.escritas p{margin:0;color:var(--fraco)}.escritas b{font:500 30px/1.2 var(--mono);display:block}
+svg{display:block;width:100%;height:72px;margin-top:12px;overflow:visible}
+polyline{fill:none;stroke:var(--lilas);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+#nos{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+section.no{background:var(--cartao);border-radius:18px;padding:20px 22px}
+.no h2{font-size:20px;margin:0}.no .papel{margin:0 0 14px;color:var(--fraco)}
+.no.lider{background:var(--forte);color:var(--sobre)}.no.lider .papel,.no.lider dt{color:var(--sobre-fraco)}
+.no.fora{background:none;border:2px dashed var(--erro)}.no.fora .papel{color:var(--erro);margin:0}
+dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:0;font-size:14px}dt{color:var(--fraco)}dd{margin:0;font-family:var(--mono);text-align:right}
+.nota{margin:24px 0 0;color:var(--fraco);font-size:14px}
+@media(max-width:560px){main{padding:28px 16px 44px}h1{font-size:27px}}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="titulo" role="status">Lendo o cluster</h1>
+  <p class="sub" id="sub"></p>
+  <div class="escritas"><p>Entradas confirmadas por segundo</p><b id="ritmo">0</b><svg viewBox="0 0 119 100" preserveAspectRatio="none" aria-hidden="true"><polyline id="linha" points=""/></svg></div>
+  <div id="nos"></div>
+  <p class="nota">Atualiza a cada segundo. O gráfico mostra os dois últimos minutos. Para guardar histórico, aponte o Prometheus para /metrics.</p>
+</main>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const el = (tag, classe, texto) => { const e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; };
+const numero = (n, casas = 0) => n.toLocaleString('pt-BR', { maximumFractionDigits: casas });
+const ritmos = [];
+let antes = null;
+
+function cartao(no, lider) {
+  const m = no.medidas, papel = m && m.papel, s = el('section', `no${papel === 'líder' ? ' lider' : ''}${m && !m.parado ? '' : ' fora'}`);
+  s.append(el('h2', '', `Nó ${no.id}`));
+  const contato = lider?.sem_contato?.[no.id];
+  s.append(el('p', 'papel', !m ? 'Não responde' : m.parado ? 'Parou por falha no disco' : papel[0].toUpperCase() + papel.slice(1)));
+  if (!m) return s;
+  const dl = el('dl'), par = (a, b) => dl.append(el('dt', '', a), el('dd', '', b));
+  par('Termo', numero(m.termo));
+  par('Confirmada', numero(m.commit));
+  if (lider && no.id !== lider.id) par('Faltam', numero(lider.faltam?.[no.id] ?? 0));
+  if (contato !== undefined) par('Respondeu há', `${numero(contato, 1)} s`);
+  par('Disco, p99', `${numero(m.disco_ms, 1)} ms`);
+  if (m.pedidos_ms) par('Pedidos, p99', `${numero(m.pedidos_ms, 1)} ms`);
+  if (m.presas) par('Transações presas', numero(m.presas));
+  s.append(dl);
+  return s;
+}
+
+async function ler() {
+  try {
+    const nos = await (await fetch('painel.json', { cache: 'no-store' })).json(), agora = performance.now();
+    const vivos = nos.filter((n) => n.medidas && !n.medidas.parado), maioria = Math.floor(nos.length / 2) + 1;
+    const lider = vivos.map((n) => n.medidas).filter((m) => m.papel === 'líder').sort((a, b) => b.termo - a.termo)[0];
+    const commit = Math.max(0, ...vivos.map((n) => n.medidas.commit)), folga = vivos.length - maioria;
+    if (antes) { ritmos.push(Math.max(0, (commit - antes.commit) / ((agora - antes.agora) / 1000))); if (ritmos.length > 120) ritmos.shift(); }
+    antes = { commit, agora };
+    $('titulo').textContent = !lider ? 'Sem líder: nada é gravado agora' : folga > 0 ? `Tudo certo: ${vivos.length} de ${nos.length} nós de pé` : `Funciona, mas no limite: ${vivos.length} de ${nos.length} nós de pé`;
+    $('sub').textContent = !lider ? `São precisos ${maioria} nós para eleger um.` : folga > 0 ? `Ainda ${folga === 1 ? 'pode cair 1 nó' : `podem cair ${folga} nós`} sem parar.` : nos.length > 1 ? 'Se mais um cair, o banco para de gravar.' : 'Com um nó só, qualquer queda para o banco.';
+    const topo = Math.max(1, ...ritmos);
+    $('ritmo').textContent = numero(ritmos.at(-1) ?? 0);
+    $('linha').setAttribute('points', ritmos.map((r, i) => `${120 - ritmos.length + i},${100 - (r / topo) * 96}`).join(' '));
+    $('nos').replaceChildren(...nos.map((n) => cartao(n, lider)));
+  } catch { $('titulo').textContent = 'Este nó parou de responder'; $('sub').textContent = 'Abra o painel em outro nó do cluster.'; }
+  setTimeout(ler, 1000);
+}
+ler();
+}
+</script>
+</body>
+</html>

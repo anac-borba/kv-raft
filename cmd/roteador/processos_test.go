@@ -163,6 +163,34 @@ func TestDoisGruposDeProcessosComQuedaEEspelho(t *testing.T) {
 		t.Errorf("o grupo 1 devia recusar uma chave do grupo 2, e veio %d", c)
 	}
 
+	deUm, deDois := "", fora
+	for k := range certo {
+		if m.Donos[kv.FaixaDe(k)] == 1 {
+			deUm = k
+		}
+	}
+	transacao := func(se, escreve map[string]string) (int, string) {
+		b, _ := json.Marshal(map[string]any{"se": se, "escreve": escreve})
+		return pedir(t, "POST", base+"/transacao", string(b))
+	}
+	if c, b := transacao(nil, map[string]string{deUm: "10", deDois: "0"}); c != 200 {
+		t.Fatalf("a transação entre os dois grupos respondeu %d: %s", c, b)
+	}
+	if c, _ := transacao(map[string]string{deUm: "11"}, map[string]string{deUm: "0", deDois: "11"}); c != http.StatusConflict {
+		t.Errorf("a comparação não valia, e veio %d", c)
+	}
+	if c, _ := pedir(t, "POST", base+"/transacao", `{"escreva":{}}`); c != http.StatusBadRequest {
+		t.Errorf("um pedido errado devia dar 400, e veio %d", c)
+	}
+	certo[deUm], certo[deDois] = "10", "0"
+	largado := &grupos.Remoto{URLs: dois, Segredo: "teste", HTTP: http.DefaultClient}
+	if _, err := largado.Executar(kv.Comando{Op: "preparar", Tx: &kv.Transacao{Trava: kv.Trava{Dona: "sumiu", N: 1, Grupos: []int{1, 2}}, Escreve: map[string]kv.Celula{deDois: {Valor: "x", Existe: true}}}}, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if c, v := pedir(t, "GET", base+"/kv/"+strings.ReplaceAll(deDois, " ", "%20"), ""); c != 200 || v != "0" {
+		t.Errorf("a transação largada no meio travou a chave: %d %q", c, v)
+	}
+
 	ate(t, "o espelho alcançar o banco", func() bool {
 		ultimas := map[string]kv.Mudanca{}
 		for _, g := range []string{"1", "2"} {

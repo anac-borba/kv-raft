@@ -23,7 +23,10 @@ import (
 	"github.com/anac-borba/kv-raft/kv"
 )
 
-const maxValor = 1 << 20
+const (
+	maxValor     = 1 << 20
+	maxTransacao = 4 << 20
+)
 
 func lerURLs(txt string) ([]string, error) {
 	var l []string
@@ -157,7 +160,41 @@ func rotas(d *grupos.Distribuidor, segredo string) http.Handler {
 		}
 		io.WriteString(w, res.Valor)
 	})
+	mux.HandleFunc("POST /transacao", func(w http.ResponseWriter, r *http.Request) {
+		var p struct {
+			Se      map[string]*string `json:"se"`
+			Escreve map[string]*string `json:"escreve"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxTransacao))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&p); err != nil || len(p.Escreve) == 0 {
+			http.Error(w, `envie {"se": {"a": "1"}, "escreve": {"a": "0", "b": "1"}}; null é a falta da chave`, http.StatusBadRequest)
+			return
+		}
+		foi, err := d.Tentar(celulas(p.Se), celulas(p.Escreve), 5*time.Second)
+		if err != nil {
+			falhou(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !foi {
+			w.WriteHeader(http.StatusConflict)
+		}
+		json.NewEncoder(w).Encode(map[string]bool{"feita": foi})
+	})
 	return mux
+}
+
+func celulas(m map[string]*string) map[string]kv.Celula {
+	r := map[string]kv.Celula{}
+	for k, v := range m {
+		if v == nil {
+			r[k] = kv.Celula{}
+		} else {
+			r[k] = kv.Celula{Valor: *v, Existe: true}
+		}
+	}
+	return r
 }
 
 func main() {

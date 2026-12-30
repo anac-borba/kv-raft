@@ -34,6 +34,7 @@ type transporteHTTP struct {
 	endereco func(int) string
 	cliente  func(int) *http.Client
 	segredo  string
+	medir    *medidas
 }
 
 const (
@@ -53,7 +54,14 @@ func soDoCluster(segredo string, h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (t *transporteHTTP) chamar(para int, rota string, prazo time.Duration, pedido, resposta any) error {
+func (t *transporteHTTP) chamar(para int, rota string, prazo time.Duration, pedido, resposta any) (err error) {
+	inicio := time.Now()
+	defer func() {
+		t.medir.entreNos.Observar(time.Since(inicio), strings.TrimPrefix(rota, "/raft/"))
+		if err != nil {
+			t.medir.falhas.Somar(strconv.Itoa(para))
+		}
+	}()
 	base := t.endereco(para)
 	if base == "" {
 		return errors.New("par desconhecido")
@@ -112,17 +120,20 @@ type servidor struct {
 	op   opcoes
 	no   *raft.No
 	loja *kv.Loja
+
+	medir    *medidas
+	clientes func(int) *http.Client
 }
 
 func novoServidor(op opcoes) (*servidor, error) {
-	s := &servidor{op: op, loja: kv.NovaLoja()}
+	s := &servidor{op: op, loja: kv.NovaLoja(), medir: novasMedidas(), clientes: clientes(op.seg)}
 	enderecos := map[int]string{op.id: op.url}
 	var pares []int
 	for id, u := range op.pares {
 		enderecos[id] = u
 		pares = append(pares, id)
 	}
-	t := &transporteHTTP{endereco: func(id int) string { return s.no.Endereco(id) }, cliente: clientes(op.seg), segredo: op.segredo}
+	t := &transporteHTTP{endereco: func(id int) string { return s.no.Endereco(id) }, cliente: s.clientes, segredo: op.segredo, medir: s.medir}
 	cfg := raft.ConfigPadrao()
 	cfg.Entrar, cfg.Enderecos = op.entrar, enderecos
 	base := filepath.Join(op.dados, fmt.Sprintf("no%d", op.id))
@@ -130,7 +141,7 @@ func novoServidor(op opcoes) (*servidor, error) {
 	if err := armazem.MigrarDe(&raft.ArmazemArquivo{Caminho: base + ".json"}); err != nil {
 		return nil, fmt.Errorf("ao converter %s.json: %w", base, err)
 	}
-	no, err := raft.Novo(op.id, pares, t, armazem, s.loja.Aplicar, cfg)
+	no, err := raft.Novo(op.id, pares, t, armazemMedido{armazem, s.medir}, s.loja.Aplicar, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +203,11 @@ func (s *servidor) rotas() http.Handler {
 	mux.HandleFunc("GET /membros", func(w http.ResponseWriter, r *http.Request) { responder(w, s.membros()) })
 	mux.HandleFunc("POST /membros", s.administrar(s.adicionar))
 	mux.HandleFunc("DELETE /membros/{id}", s.administrar(s.remover))
-	mux.HandleFunc("/kv/{chave}", s.identificado(s.chave))
+	mux.HandleFunc("GET /metrics", s.identificado(s.metricas))
+	mux.HandleFunc("GET /medidas", s.identificado(func(w http.ResponseWriter, r *http.Request) { responder(w, s.resumo()) }, "no"))
+	mux.HandleFunc("GET /painel", s.identificado(pagina))
+	mux.HandleFunc("GET /painel.json", s.identificado(s.painel))
+	mux.HandleFunc("/kv/{chave}", s.identificado(s.medirPedido(s.chave)))
 	mux.HandleFunc("GET /mudancas", s.identificado(s.mudancas))
 	mux.HandleFunc("GET /retrato", s.identificado(func(w http.ResponseWriter, r *http.Request) { responder(w, s.loja.Retrato()) }))
 	mux.HandleFunc("POST /grupo", s.administrar(s.comandoDeGrupo))
@@ -241,11 +256,11 @@ func (s *servidor) entreNos(h http.HandlerFunc) http.HandlerFunc {
 	return soDoCluster(s.op.segredo, h)
 }
 
-func (s *servidor) identificado(h http.HandlerFunc) http.HandlerFunc {
+func (s *servidor) identificado(h http.HandlerFunc, outros ...string) http.HandlerFunc {
 	if s.op.seg == nil || !s.op.soIdentificados {
 		return h
 	}
-	return s.comPapel(h, "cliente", "admin")
+	return s.comPapel(h, append(outros, "cliente", "admin")...)
 }
 
 func (s *servidor) administrar(h http.HandlerFunc) http.HandlerFunc {
@@ -348,6 +363,9 @@ func (s *servidor) chave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.loja.Executar(c, 3*time.Second)
+	if ocupada(w, err) {
+		return
+	}
 	if errors.Is(err, kv.ErrNaoLider) {
 		s.irAoLider(w, r)
 		return
@@ -429,15 +447,30 @@ func (s *servidor) mudancas(w http.ResponseWriter, r *http.Request) {
 	responder(w, ms)
 }
 
+// ocupada responde 423 com a transação que segura a chave, para quem pediu poder terminá-la se o coordenador caiu.
+func ocupada(w http.ResponseWriter, err error) bool {
+	o := new(kv.Ocupada)
+	if !errors.As(err, &o) {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusLocked)
+	json.NewEncoder(w).Encode(o.Trava)
+	return true
+}
+
 // comandoDeGrupo recebe do roteador os comandos que dividem as chaves entre os grupos.
 func (s *servidor) comandoDeGrupo(w http.ResponseWriter, r *http.Request) {
 	var c kv.Comando
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAnexar)).Decode(&c); err != nil ||
-		!slices.Contains([]string{"get", "trocar", "particionar", "soltar", "receber", "esquecer"}, c.Op) {
+		!slices.Contains([]string{"get", "trocar", "particionar", "soltar", "receber", "esquecer", "preparar", "terminar"}, c.Op) {
 		http.Error(w, "comando de grupo inválido", http.StatusBadRequest)
 		return
 	}
 	res, err := s.loja.Executar(c, 5*time.Second)
+	if ocupada(w, err) {
+		return
+	}
 	if errors.Is(err, kv.ErrNaoLider) {
 		s.irAoLider(w, r)
 		return

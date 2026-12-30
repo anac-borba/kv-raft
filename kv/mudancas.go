@@ -115,7 +115,7 @@ func (l *Loja) anotar(m Mudanca) {
 	h.avisar()
 }
 
-// Mudancas devolve até limite mudanças confirmadas depois do índice desde. Sem nada novo, espera até ctx acabar e devolve vazio.
+// Mudancas devolve cerca de limite mudanças confirmadas depois do índice desde, sem cortar no meio as que entraram juntas. Sem nada novo, espera até ctx acabar e devolve vazio.
 func (l *Loja) Mudancas(ctx context.Context, desde uint64, limite int) ([]Mudanca, error) {
 	for {
 		l.mu.Lock()
@@ -129,7 +129,11 @@ func (l *Loja) Mudancas(ctx context.Context, desde uint64, limite int) ([]Mudanc
 			i--
 		}
 		if i < len(h.lista) {
-			r := append([]Mudanca(nil), h.lista[i:min(len(h.lista), i+max(limite, 1))]...)
+			fim := min(len(h.lista), i+max(limite, 1))
+			for fim < len(h.lista) && h.lista[fim].Indice == h.lista[fim-1].Indice {
+				fim++
+			}
+			r := append([]Mudanca(nil), h.lista[i:fim]...)
 			l.mu.Unlock()
 			return r, nil
 		}

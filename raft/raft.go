@@ -119,6 +119,7 @@ type No struct {
 	ultimoBatimento time.Time
 	proximo, casado map[int]uint64
 	inicioTermo     uint64
+	eleicoes        uint64
 
 	sinalAplicar chan struct{}
 	parar        chan struct{}
@@ -464,6 +465,7 @@ func (n *No) notificar() {
 
 func (n *No) iniciarEleicao() {
 	n.papel = Candidato
+	n.eleicoes++
 	n.termo++
 	n.votouEm = n.id
 	n.lider = -1
@@ -960,3 +962,37 @@ func (n *No) Situacao() Situacao {
 }
 
 func (n *No) ID() int { return n.id }
+
+// Medidas é o retrato barato do nó, sem copiar o log.
+type Medidas struct {
+	ID       int    `json:"id"`
+	Papel    string `json:"papel"`
+	Termo    uint64 `json:"termo"`
+	Lider    int    `json:"lider"`
+	Commit   uint64 `json:"commit"`
+	Aplicado uint64 `json:"aplicado"`
+	Ultimo   uint64 `json:"ultimo"`
+	NoLog    int    `json:"no_log"`
+	Parado   bool   `json:"parado"`
+	Membros  []int  `json:"membros"`
+	Eleicoes uint64 `json:"eleicoes"`
+
+	// Só no líder: quantas entradas faltam em cada seguidor e há quantos segundos ele respondeu.
+	Faltam     map[int]uint64  `json:"faltam,omitempty"`
+	SemContato map[int]float64 `json:"sem_contato,omitempty"`
+}
+
+func (n *No) Medidas() Medidas {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	m := Medidas{ID: n.id, Papel: n.papel.String(), Termo: n.termo, Lider: n.lider, Commit: n.commit, Aplicado: n.aplicado,
+		Ultimo: n.ultimoIndice(), NoLog: len(n.log) - 1, Parado: n.parado, Membros: append([]int(nil), n.membros...), Eleicoes: n.eleicoes}
+	if n.papel == Lider {
+		m.Faltam, m.SemContato = map[int]uint64{}, map[int]float64{}
+		for _, p := range n.pares {
+			m.Faltam[p] = n.ultimoIndice() - min(n.casado[p], n.ultimoIndice())
+			m.SemContato[p] = time.Since(n.respondeu[p]).Seconds()
+		}
+	}
+	return m
+}

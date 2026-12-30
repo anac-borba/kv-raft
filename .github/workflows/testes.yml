@@ -9,6 +9,12 @@ permissions:
   contents: read
 
 jobs:
+  modelos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: set -o pipefail; ./tla/conferir.sh | tee -a "$GITHUB_STEP_SUMMARY"
   testes:
     runs-on: ubuntu-latest
     steps:

@@ -44,10 +44,14 @@ type Distribuidor struct {
 
 	// parar interrompe a mudança depois de cada passo, para os testes derrubarem quem está movendo.
 	parar func(passo string) error
+
+	// Paciencia é quanto tempo uma transação alheia pode segurar uma chave antes de outro cliente terminá-la.
+	Paciencia time.Duration
+	livres    []*coordenador
 }
 
 func Novo(registro Grupo, grupos map[int]Grupo) *Distribuidor {
-	return &Distribuidor{registro: registro, grupos: grupos, Limite: 5 * time.Second}
+	return &Distribuidor{registro: registro, grupos: grupos, Limite: 5 * time.Second, Paciencia: time.Second}
 }
 
 func (d *Distribuidor) grupo(id int) (Grupo, error) {
@@ -131,6 +135,7 @@ func (d *Distribuidor) Executar(c kv.Comando, limite time.Duration) (kv.Resultad
 	d.mu.Lock()
 	m := d.mapa
 	d.mu.Unlock()
+	vista := visto{}
 	for espera := 2 * time.Millisecond; ; espera = min(2*espera, 50*time.Millisecond) {
 		if m == nil {
 			var err error
@@ -143,6 +148,12 @@ func (d *Distribuidor) Executar(c kv.Comando, limite time.Duration) (kv.Resultad
 			return kv.Resultado{}, err
 		}
 		r, err := g.Executar(c, time.Until(fim))
+		if o := new(kv.Ocupada); errors.As(err, &o) && time.Now().Add(espera).Before(fim) {
+			if err := d.esperarTrava(o.Trava, vista, espera); err != nil {
+				return kv.Resultado{}, err
+			}
+			continue
+		}
 		if !errors.Is(err, kv.ErrFora) || time.Now().Add(espera).After(fim) {
 			return r, err
 		}
@@ -220,6 +231,13 @@ func (d *Distribuidor) concluir(mov Movimento) error {
 		return err
 	}
 	saiu, err := de.Executar(kv.Comando{Op: "soltar", Faixa: mov.Faixa, Epoca: mov.Epoca}, d.Limite)
+	vista, fim := visto{}, time.Now().Add(d.Limite)
+	for o := new(kv.Ocupada); errors.As(err, &o) && time.Now().Before(fim); {
+		if err := d.esperarTrava(o.Trava, vista, 5*time.Millisecond); err != nil {
+			return err
+		}
+		saiu, err = de.Executar(kv.Comando{Op: "soltar", Faixa: mov.Faixa, Epoca: mov.Epoca}, d.Limite)
+	}
 	if err != nil {
 		return err
 	}

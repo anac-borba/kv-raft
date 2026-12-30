@@ -28,5 +28,5 @@ A tabela de pedidos precisa ir junto. Sem ela, um cliente que repetisse um pedid
 ## Consequências
 - As chaves de uma faixa ficam indisponíveis enquanto ela viaja. No cluster simulado, são algumas dezenas de milissegundos.
 - Uma faixa viaja inteira numa entrada do log, então há um limite de 8 MB por faixa para mover.
-- Não há transação entre chaves de grupos diferentes.
+- Mexer em chaves de grupos diferentes de uma vez pede uma transação ([decisão 14](0014-transacoes.md)).
 - O roteador não repete sozinho uma escrita que ficou sem resposta, porque ela pode ter entrado.

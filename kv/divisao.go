@@ -72,6 +72,11 @@ func (l *Loja) mudarDivisao(c Comando) Resultado {
 		if e, minha := d.Donas[c.Faixa]; !minha || e >= c.Epoca {
 			return Resultado{Valor: "a faixa não é mais deste grupo"}
 		}
+		for k := range l.transacoes.donos {
+			if FaixaDe(k) == c.Faixa {
+				return Resultado{trava: &l.transacoes.trava(k).Trava}
+			}
+		}
 		p := pacote{Epoca: c.Epoca, Dados: map[string]texto{}, Clientes: maps.Clone(l.clientes)}
 		for k, v := range l.dados {
 			if FaixaDe(k) == c.Faixa {

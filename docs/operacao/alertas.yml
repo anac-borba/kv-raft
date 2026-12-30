@@ -1,0 +1,29 @@
+groups:
+  - name: kvraft
+    rules:
+      - alert: SemLider
+        expr: max(kvraft_lider) == 0
+        for: 5s
+        annotations: {summary: "Nenhum nó é líder. Nada é gravado."}
+      - alert: MaioriaPorUmFio
+        expr: count(up{job="kvraft"} == 1) <= floor(max(kvraft_membros) / 2) + 1
+        for: 1m
+        annotations: {summary: "Se mais um nó cair, o banco para de gravar."}
+      - alert: NoParadoPorDisco
+        expr: kvraft_parado == 1
+        annotations: {summary: "O disco de {{ $labels.instance }} falhou e o nó parou."}
+      - alert: SeguidorFicandoParaTras
+        expr: kvraft_seguidor_faltam > 1000
+        for: 1m
+        annotations: {summary: "O nó {{ $labels.no }} está muito atrás do líder."}
+      - alert: EleicoesDemais
+        expr: changes(kvraft_termo[10m]) > 3
+        annotations: {summary: "O líder trocou mais de três vezes em dez minutos. Veja a rede e o disco."}
+      - alert: DiscoLento
+        expr: histogram_quantile(0.99, sum by (le, instance) (rate(kvraft_disco_segundos_bucket[5m]))) > 0.05
+        for: 5m
+        annotations: {summary: "Uma em cada cem gravações em {{ $labels.instance }} passa de 50 ms. O líder pode cair por isso."}
+      - alert: TransacaoPresa
+        expr: min_over_time(kvraft_transacoes_presas[1m]) > 0
+        for: 1m
+        annotations: {summary: "Há transação parada no meio em {{ $labels.instance }}."}
