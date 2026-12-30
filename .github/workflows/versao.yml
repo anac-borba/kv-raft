@@ -43,4 +43,5 @@ jobs:
         run: |
           sed -n "/^## ${GITHUB_REF_NAME#v}/,/^## /p" CHANGELOG.md | sed '1d;$d' > notas.md
           printf '\n\nPara conferir que um arquivo saiu daqui: `gh attestation verify ARQUIVO --repo %s`\n' "$GITHUB_REPOSITORY" >> notas.md
-          gh release create "$GITHUB_REF_NAME" prontos/* --repo "$GITHUB_REPOSITORY" --title "KV Raft ${GITHUB_REF_NAME#v}" --notes-file notas.md
+          gh release upload "$GITHUB_REF_NAME" prontos/* --repo "$GITHUB_REPOSITORY" --clobber ||
+            gh release create "$GITHUB_REF_NAME" prontos/* --repo "$GITHUB_REPOSITORY" --title "KV Raft ${GITHUB_REF_NAME#v}" --notes-file notas.md
