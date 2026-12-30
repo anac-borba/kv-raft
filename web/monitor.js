@@ -38,6 +38,7 @@
   }
 
   function send(payload) {
+    if (/^ResizeObserver loop/.test(payload.message)) return;
     if (cfg && cfg.private) payload = onlyTechnical(payload);
     if (!cfg || sent >= MAX_PER_PAGE || Math.random() > cfg.sampleRate) return;
     var key = payload.type + payload.message + (payload.stack || "").slice(0, 300);
