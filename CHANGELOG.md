@@ -2,7 +2,7 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
-## Próxima versão
+## 1.5.0
 
 - Transações entre grupos, com `POST /transacao` no roteador ([decisão 14](docs/decisoes/0014-transacoes.md)).
 - `GET /metrics` no formato do Prometheus e `GET /painel` com a saúde do cluster ([decisão 15](docs/decisoes/0015-metricas.md)).

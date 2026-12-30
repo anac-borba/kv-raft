@@ -66,6 +66,8 @@ Os testes de [`sim/`](sim) montam clusters com rede simulada, atraso aleatório,
 | `TestWALQuedaEmQualquerByte…` | Cortar o arquivo em qualquer byte leva ao último estado inteiro |
 | `TestLogsIguais` | Todos os logs são idênticos até o índice confirmado, mesmo com quedas no meio |
 
+Uma vez por semana, um [fluxo de ataque](.github/workflows/ataque.yml) liga uma cópia com dados inventados e a ataca com pedidos aleatórios (Schemathesis) e com o OWASP ZAP.
+
 O CI roda tudo três vezes com o detector de condições de corrida do Go (`-race`).
 
 ### Verificação de consistência
@@ -101,6 +103,8 @@ Dividir as chaves aumenta a vazão de escrita:
 A medição usa 256 clientes, 5 a 15 ms de atraso por mensagem e no máximo 16 entradas por envio, para que o limite seja a rede, e não o processador da máquina de teste. Para repetir: `go run ./cmd/bench grupos`.
 
 ## Rodar
+
+Os programas prontos para Linux, Mac e Windows estão em [Releases](https://github.com/anac-borba/kv-raft/releases). Cada arquivo tem um selo que prova que saiu deste repositório: `gh attestation verify ARQUIVO --repo anac-borba/kv-raft`. Com o Go instalado:
 
 ```bash
 go test -race ./...

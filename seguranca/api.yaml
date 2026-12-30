@@ -1,0 +1,88 @@
+openapi: 3.0.3
+info: {title: KV Raft, version: "1"}
+servers: [{url: "http://127.0.0.1:8300"}]
+components:
+  schemas:
+    celulas: {type: object, additionalProperties: {type: object, properties: {valor: {}, existe: {type: boolean}}}}
+paths:
+  /painel:
+    get: {responses: {"200": {description: painel}}}
+  /painel.json:
+    get: {responses: {default: {description: qualquer}}}
+  /metrics:
+    get: {responses: {default: {description: qualquer}}}
+  /estado:
+    get: {responses: {default: {description: qualquer}}}
+  /retrato:
+    get: {responses: {default: {description: qualquer}}}
+  /kv/{chave}:
+    parameters: [{name: chave, in: path, required: true, schema: {type: string, minLength: 1}}]
+    get: {responses: {default: {description: qualquer}}}
+    delete: {responses: {default: {description: qualquer}}}
+    put:
+      requestBody: {content: {text/plain: {schema: {type: string}}}}
+      responses: {default: {description: qualquer}}
+  /mudancas:
+    get:
+      parameters:
+        - {name: desde, in: query, schema: {type: integer}}
+        - {name: limite, in: query, schema: {type: integer}}
+      responses: {default: {description: qualquer}}
+  /membros:
+    get: {responses: {default: {description: qualquer}}}
+    post:
+      requestBody: {content: {application/json: {schema: {type: object, properties: {id: {type: integer, minimum: -5, maximum: 1}, url: {type: string}}}}}}
+      responses: {default: {description: qualquer}}
+  /raft/voto:
+    post:
+      requestBody: {content: {application/json: {schema: {type: object, properties: {Termo: {type: integer, minimum: 0, maximum: 3}, Candidato: {type: integer}, UltimoIndice: {type: integer, minimum: 0}, UltimoTermo: {type: integer, minimum: 0}, Previa: {type: boolean}}}}}}
+      responses: {default: {description: qualquer}}
+  /raft/anexar:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                Termo: {type: integer, minimum: 0, maximum: 3}
+                IndiceAnterior: {type: integer, minimum: 0}
+                TermoAnterior: {type: integer, minimum: 0}
+                CommitLider: {type: integer, minimum: 0}
+                Lider: {type: integer}
+                Entradas: {type: array, items: {type: object, properties: {termo: {type: integer, minimum: 0}, comando: {type: string, format: byte}, membros: {type: array, items: {type: integer}}}}}
+      responses: {default: {description: qualquer}}
+  /raft/foto:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {Termo: {type: integer, minimum: 0, maximum: 3}, IndiceFoto: {type: integer, minimum: 0}, TermoFoto: {type: integer, minimum: 0}, Lider: {type: integer}, Dados: {type: string, format: byte}}
+      responses: {default: {description: qualquer}}
+  /grupo:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [op]
+              properties:
+                op: {enum: [get, trocar, particionar, soltar, receber, esquecer, preparar, terminar]}
+                chave: {type: string}
+                valor: {type: string}
+                antes: {type: string}
+                faixa: {type: integer}
+                epoca: {type: integer, minimum: 0}
+                tx:
+                  type: object
+                  properties:
+                    dona: {type: string}
+                    n: {type: integer, minimum: 0}
+                    grupos: {type: array, items: {type: integer}}
+                    compara: {$ref: "#/components/schemas/celulas"}
+                    escreve: {$ref: "#/components/schemas/celulas"}
+                    confirmada: {type: boolean}
+      responses: {default: {description: qualquer}}

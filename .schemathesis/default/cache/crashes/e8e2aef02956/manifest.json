@@ -1,0 +1,8 @@
+{
+  "format_version": 1,
+  "schemathesis_version": "4.36.5",
+  "schema_location": "../../../../../seguranca/api.yaml",
+  "base_url": "http://127.0.0.1:8300",
+  "created_at": "2026-12-30T18:53:06.612054+00:00",
+  "tls_verify": true
+}
