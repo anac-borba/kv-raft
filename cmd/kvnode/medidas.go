@@ -25,7 +25,7 @@ var politica = func() string {
 	_, script, _ := bytes.Cut(painelHTML, []byte("<script>"))
 	script, _, _ = bytes.Cut(script, []byte("</script>"))
 	soma := sha256.Sum256(script)
-	return "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(soma[:]) + "'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+	return "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(soma[:]) + "'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 }()
 
 type medidas struct{ pedidos, disco, entreNos, falhas *metricas.Medida }
@@ -111,6 +111,8 @@ func (s *servidor) resumo() resumo {
 func pagina(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", politica)
+	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+	w.Header().Set("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
 	w.Write(painelHTML)
 }
 

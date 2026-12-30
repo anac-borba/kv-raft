@@ -211,7 +211,11 @@ func (s *servidor) rotas() http.Handler {
 	mux.HandleFunc("GET /mudancas", s.identificado(s.mudancas))
 	mux.HandleFunc("GET /retrato", s.identificado(func(w http.ResponseWriter, r *http.Request) { responder(w, s.loja.Retrato()) }))
 	mux.HandleFunc("POST /grupo", s.administrar(s.comandoDeGrupo))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *servidor) saude(w http.ResponseWriter, r *http.Request) {
