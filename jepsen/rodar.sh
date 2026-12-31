@@ -14,8 +14,9 @@ limpar
 rm -f no/chave no/chave.pub
 ssh-keygen -q -t rsa -b 3072 -m PEM -N "" -f no/chave
 docker build -q -t kvraft-no no > /dev/null
+docker build -q -t kvraft-controle controle > /dev/null
 docker network create jepsen > /dev/null
 for n in "${NOS[@]}"; do docker run -d --privileged --name "$n" --hostname "$n" --network jepsen kvraft-no > /dev/null; done
 sleep 2
-docker run --rm --network jepsen -v "$PWD:/teste" -v "${CACHE:-$HOME/.m2}:/root/.m2" -w /teste clojure:temurin-21-lein-bookworm \
+docker run --rm --network jepsen -v "$PWD:/teste" -v "${CACHE:-$HOME/.m2}:/root/.m2" -w /teste kvraft-controle \
   lein run test --nodes n1,n2,n3,n4,n5 --username root --ssh-private-key no/chave --time-limit "$TEMPO" --concurrency 10 --programa "$PROGRAMA"
