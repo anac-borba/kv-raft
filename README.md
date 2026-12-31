@@ -48,6 +48,7 @@ Cada nó tem a própria loja e o próprio armazém. Os nós conversam pela mesma
 - **Chaves divididas entre grupos** (sharding): cada grupo é um cluster Raft, e uma faixa de chaves passa de um para outro com o banco no ar, sem perder escrita, mesmo que quem move caia no meio ([decisão 12](docs/decisoes/0012-divisao-em-grupos.md)).
 - **Transações entre grupos**: grava em clusters diferentes de uma vez, ou não grava nada. Se quem coordena cair, o próximo cliente termina por ele ([decisão 14](docs/decisoes/0014-transacoes.md)).
 - **Publicação de mudanças** (CDC): outros sistemas acompanham cada escrita confirmada, na ordem, e continuam do mesmo ponto quando o líder troca ([decisão 13](docs/decisoes/0013-publicar-mudancas.md)).
+- **Chaves que vencem** e **busca por faixa**: `?vence=30s` faz a chave sumir em todos os nós no mesmo ponto do log ([decisão 17](docs/decisoes/0017-chaves-que-vencem.md)), e `?prefixo=` lista as chaves em ordem, por páginas, mesmo divididas entre grupos.
 - **Métricas e painel de saúde**: `/metrics` no formato do Prometheus e `/painel` com o cluster inteiro, sem dependências ([decisão 15](docs/decisoes/0015-metricas.md)).
 - **Servidor HTTP** (`cmd/kvnode`): cada nó é um processo; escritas enviadas a um seguidor são redirecionadas ao líder.
 
@@ -81,6 +82,10 @@ Para saber se o teste pega erro de verdade, quebrei o código de propósito: com
 `TestLinearizavelMudandoFaixasComFalhas` faz o mesmo com três grupos, enquanto as faixas mudam de lugar e quem as move cai de propósito em qualquer passo. Ao lado, uma cópia do banco é montada só com as mudanças publicadas, e no fim as duas precisam ser iguais. Também quebrei essa parte de cinco jeitos, e cada um é pego por algum teste.
 
 Para as transações, `TestDinheiroNaoApareceNemSomeComFalhas` faz transferências entre contas de três grupos enquanto coordenadores caem, a rede se divide e as faixas mudam de lugar. Uma leitura à parte soma as contas o tempo todo, e a soma nunca pode mudar. Quebrei esse protocolo de sete jeitos, e algum teste pegou cada um.
+
+### Jepsen
+
+O verificador acima é meu, e um engano meu poderia estar nele e no banco. Por isso, toda semana o [Jepsen](https://jepsen.io), que já achou defeitos em bancos conhecidos, testa os programas de verdade em cinco máquinas, enquanto mata nós, congela processos e corta a rede. Depois ele recebe uma versão com um defeito colocado de propósito, e precisa reprovar ([decisão 18](docs/decisoes/0018-jepsen.md)). Para repetir, com Docker e Go: `./jepsen/rodar.sh`.
 
 ### Modelo em TLA+
 
@@ -117,6 +122,8 @@ go run ./cmd/kvnode -id 3 -addr :8003 -pares 1=http://localhost:8001,2=http://lo
 
 curl -L -X PUT -d "Kubrick" localhost:8001/kv/diretor
 curl -L localhost:8002/kv/diretor
+curl -L -X PUT -d "aberta" "localhost:8001/kv/sessao:ana?vence=30m"
+curl -L "localhost:8001/kv?prefixo=sessao:"
 ```
 
 Para trocar os nós sem parar o cluster, ligue o novo com `-entrar` e peça a mudança a qualquer nó:
@@ -196,6 +203,7 @@ Chaves são texto e valores são bytes, de até 1 MB. `GET /saude` responde 200 
 - `grupos/`: a divisão das chaves entre clusters
 - `metricas/`: contadores e histogramas no formato do Prometheus
 - `tla/`: os modelos dos protocolos
+- `jepsen/`: o teste com o Jepsen
 - `lin/`: o verificador de linearizabilidade
 - `cmd/bench/`: a medição de vazão e latência
 - `sim/`: cluster em memória com rede simulada, usado nos testes e na demonstração

@@ -26,8 +26,9 @@ jobs:
       - name: Rodar com quedas, pausas e redes cortadas
         run: |
           set -o pipefail
-          ./jepsen/rodar.sh "${SEGUNDOS:-300}" 2>&1 | tee saida.txt | grep -vE 'INFO|^\s*$' | tail -60
+          ./jepsen/rodar.sh "${SEGUNDOS:-300}" 2>&1 | tee saida.txt | grep -vE 'INFO|^\s*$' | tail -5
           grep -q "Everything looks good" saida.txt
+          grep -aE '^ *\{?:contas|count|:by-f|:(cas|read|write) ' saida.txt | head -30
         env:
           SEGUNDOS: ${{ inputs.segundos }}
       - name: Conferir que ele percebe um defeito
@@ -36,7 +37,7 @@ jobs:
           sed -i 's/ri, ok := n.LerIndice(time.Until(fim))/ri, ok := uint64(0), true/' kv/kv.go
           CGO_ENABLED=0 go build -o jepsen/kvnode-com-defeito ./cmd/kvnode
           if ./jepsen/rodar.sh 90 kvnode-com-defeito > defeito.txt 2>&1; then echo "O Jepsen não percebeu a leitura velha."; exit 1; fi
-          tail -40 defeito.txt
+          tail -25 defeito.txt
           grep -q "Analysis invalid" defeito.txt && echo "Percebeu." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Resumo
         if: ${{ !cancelled() }}

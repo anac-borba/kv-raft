@@ -18,3 +18,5 @@ Registro das principais escolhas do projeto, no formato de ADR (Architecture Dec
 14. [Transações entre grupos](0014-transacoes.md)
 15. [Métricas e painel sem biblioteca de fora](0015-metricas.md)
 16. [Conferir os protocolos com TLA+](0016-tla.md)
+17. [Chaves que vencem](0017-chaves-que-vencem.md)
+18. [Testar com o Jepsen](0018-jepsen.md)

@@ -2,6 +2,12 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## A seguir
+
+- `PUT /kv/chave?vence=30s` grava uma chave que some sozinha ([decisão 17](docs/decisoes/0017-chaves-que-vencem.md)). **Atualize todos os nós antes de usar:** um nó da 1.5.0 ignoraria o prazo.
+- `GET /kv?prefixo=` e `GET /kv?de=&ate=` listam chaves em ordem, por páginas, também pelo roteador.
+- Teste semanal com o [Jepsen](https://jepsen.io) contra os programas de verdade ([decisão 18](docs/decisoes/0018-jepsen.md)).
+
 ## 1.5.0 — 30/12/2026
 
 - Transações entre grupos, com `POST /transacao` no roteador ([decisão 14](docs/decisoes/0014-transacoes.md)).

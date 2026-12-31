@@ -43,6 +43,9 @@
                     "-pares" (pares test no)
                     "-dados" (str pasta "/dados")))
 
+(defn sinal! [qual]
+  (c/su (c/exec :killall :-s qual :kvnode (c/lit "||") :true)))
+
 (defn banco []
   (reify
     db/DB
@@ -60,11 +63,11 @@
 
     db/Kill
     (start! [_ test no] (c/su (ligar! test no)))
-    (kill! [_ _ _] (c/su (cu/grepkill! :kvnode)))
+    (kill! [_ _ _] (sinal! :KILL))
 
     db/Pause
-    (pause! [_ _ _] (c/su (cu/grepkill! :stop :kvnode)))
-    (resume! [_ _ _] (c/su (cu/grepkill! :cont :kvnode)))
+    (pause! [_ _ _] (sinal! :STOP))
+    (resume! [_ _ _] (sinal! :CONT))
 
     db/LogFiles
     (log-files [_ _ _] [registro])))
