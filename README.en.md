@@ -49,6 +49,7 @@ Each node has its own store and storage. Nodes talk through the same transport i
 - **Transactions across groups**: writes to different clusters all at once, or not at all. If the coordinator crashes, the next client finishes the job ([decision 14, in Portuguese](docs/decisoes/0014-transacoes.md)).
 - **Metrics and a health page**: `/metrics` in Prometheus format and `/painel` for the whole cluster, with no dependencies.
 - **TLA+ models** of Raft and of the transactions in [`tla/`](tla), checked on every push. The script also removes four rules, one at a time, and requires the checker to find the resulting error.
+- **Expiring keys and range scans**: `?vence=30s` makes a key disappear on every node at the same point of the log, and `?prefixo=` lists keys in order, page by page, even across groups.
 - **HTTP server** (`cmd/kvnode`): each node is a process, and writes sent to a follower are redirected to the leader.
 
 ## Tests
@@ -74,6 +75,10 @@ The tests above check specific cases. To check the whole guarantee, [`lin/`](lin
 To make sure the test catches real bugs, I broke the code on purpose: with reads that skip the leadership check, the test failed in every run. With the correct code, it passes.
 
 `TestLinearizavelMudandoFaixasComFalhas` does the same with three groups while key ranges move and whoever moves them crashes on purpose at any step. A copy built only from the published changes must match the database at the end.
+
+### Jepsen
+
+Every week, [Jepsen](https://jepsen.io) tests the real binaries on five machines while it kills nodes, freezes processes and cuts the network. It is then given a build with a bug added on purpose, and must reject it. To repeat, with Docker and Go: `./jepsen/rodar.sh`.
 
 ## Performance
 
@@ -114,6 +119,7 @@ If the nodes run on different machines, use `-url` to set the address the others
 
 - `raft/`: the algorithm (election, replication, persistence)
 - `kv/`: the key-value state machine
+- `jepsen/`: the Jepsen test
 - `lin/`: the linearizability checker
 - `cmd/bench/`: the throughput and latency benchmark
 - `sim/`: in-memory cluster with a simulated network, used by the tests and the demo

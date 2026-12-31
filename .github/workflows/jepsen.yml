@@ -1,8 +1,6 @@
 name: Jepsen
 
 on:
-  push:
-    branches: [lote]
   schedule:
     - cron: '11 5 * * 6'
   workflow_dispatch:
