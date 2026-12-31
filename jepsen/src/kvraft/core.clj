@@ -126,14 +126,14 @@
 
 (defn teste [opts]
   (let [db (banco)
-        estragos (nc/nemesis-package
-                   {:db db
-                    :nodes (:nodes opts)
-                    :faults #{:partition :kill :pause}
-                    :partition {:targets [:one :majority :majorities-ring]}
-                    :kill {:targets [:one :majority :all]}
-                    :pause {:targets [:one :majority]}
-                    :interval 6})]
+        falhas {:db db
+                :nodes (:nodes opts)
+                :faults #{:partition :kill :pause}
+                :partition {:targets [:one :majority :majorities-ring]}
+                :kill {:targets [:one :majority :all]}
+                :pause {:targets [:one :majority]}
+                :interval 6}
+        estragos (nc/compose-packages [(nc/partition-package falhas) (nc/db-package falhas)])]
     (merge tests/noop-test
            opts
            {:name "kv-raft"
