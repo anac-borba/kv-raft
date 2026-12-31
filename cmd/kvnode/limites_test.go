@@ -138,3 +138,19 @@ func TestNoAtrasadoAlcancaMesmoComValoresGrandes(t *testing.T) {
 	}
 	t.Fatalf("o nó atrasado nunca alcançou os outros: %d chaves", len(servidores[2].Load().loja.Copia()))
 }
+
+func TestVencerEListarPorHTTP(t *testing.T) {
+	h := noUnico(t)
+	for rota, quer := range map[string]int{"/kv/filme%2Fa?vence=1h": 200, "/kv/filme%2Fb": 200, "/kv/x?vence=ontem": 400, "/kv/serie%2Fa": 200} {
+		if st, corpo := enviarCorpo(t, http.MethodPut, h.URL+rota, strings.NewReader("v")); st != quer {
+			t.Errorf("%s: %d %s", rota, st, corpo)
+		}
+	}
+	st, corpo := enviarCorpo(t, http.MethodGet, h.URL+"/kv?prefixo=filme/&limite=1", nil)
+	if st != 200 || !strings.Contains(corpo, `"chave":"filme/a"`) || !strings.Contains(corpo, `"vence_em":`) || !strings.Contains(corpo, `"proxima":"filme/b"`) || strings.Contains(corpo, "faixas") {
+		t.Errorf("%d %s", st, corpo)
+	}
+	if st, _ := enviarCorpo(t, http.MethodGet, h.URL+"/kv?limite=5000", nil); st != 400 {
+		t.Errorf("limite grande demais: %d", st)
+	}
+}

@@ -148,6 +148,10 @@ func rotas(d *grupos.Distribuidor, segredo string) http.Handler {
 				return
 			}
 			c.Valor = string(b)
+			if c.Prazo, err = kv.PrazoDoPedido(r.URL.Query()); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 		}
 		res, err := d.Executar(c, 5*time.Second)
 		if err != nil {
@@ -159,6 +163,20 @@ func rotas(d *grupos.Distribuidor, segredo string) http.Handler {
 			return
 		}
 		io.WriteString(w, res.Valor)
+	})
+	mux.HandleFunc("GET /kv", func(w http.ResponseWriter, r *http.Request) {
+		de, ate, limite, err := kv.TrechoDoPedido(r.URL.Query())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		p, err := d.Listar(de, ate, limite, 5*time.Second)
+		if err != nil {
+			falhou(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(p)
 	})
 	mux.HandleFunc("POST /transacao", func(w http.ResponseWriter, r *http.Request) {
 		var p struct {

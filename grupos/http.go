@@ -32,6 +32,9 @@ func (g *Remoto) Executar(c kv.Comando, limite time.Duration) (kv.Resultado, err
 			metodo, rota, corpo = map[string]string{"put": http.MethodPut, "del": http.MethodDelete, "get": http.MethodGet}[c.Op], "/kv/"+url.PathEscape(c.Chave), []byte(c.Valor)
 		}
 	}
+	if c.Op == "put" && c.Prazo > 0 {
+		rota += fmt.Sprintf("?vence=%dms", c.Prazo)
+	}
 	if rota == "/grupo" {
 		corpo, _ = json.Marshal(c)
 	}

@@ -208,6 +208,7 @@ func (s *servidor) rotas() http.Handler {
 	mux.HandleFunc("GET /painel", s.identificado(pagina))
 	mux.HandleFunc("GET /painel.json", s.identificado(s.painel))
 	mux.HandleFunc("/kv/{chave}", s.identificado(s.medirPedido(s.chave)))
+	mux.HandleFunc("GET /kv", s.identificado(s.medirPedido(s.listar)))
 	mux.HandleFunc("GET /mudancas", s.identificado(s.mudancas))
 	mux.HandleFunc("GET /retrato", s.identificado(func(w http.ResponseWriter, r *http.Request) { responder(w, s.loja.Retrato()) }))
 	mux.HandleFunc("POST /grupo", s.administrar(s.comandoDeGrupo))
@@ -282,7 +283,7 @@ func (s *servidor) administrar(h http.HandlerFunc) http.HandlerFunc {
 func (s *servidor) irAoLider(w http.ResponseWriter, r *http.Request) {
 	if l := s.no.Situacao().Lider; l > 0 && l != s.op.id {
 		if u := s.no.Endereco(l); u != "" {
-			http.Redirect(w, r, u+r.URL.EscapedPath(), http.StatusTemporaryRedirect)
+			http.Redirect(w, r, u+r.URL.RequestURI(), http.StatusTemporaryRedirect)
 			return
 		}
 	}
@@ -362,6 +363,10 @@ func (s *servidor) chave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Op, c.Valor = "put", string(b)
+		if c.Prazo, err = kv.PrazoDoPedido(r.URL.Query()); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	default:
 		http.Error(w, "método não suportado", http.StatusMethodNotAllowed)
 		return
@@ -387,6 +392,43 @@ func (s *servidor) chave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	io.WriteString(w, res.Valor)
+}
+
+func (s *servidor) listar(w http.ResponseWriter, r *http.Request) {
+	de, ate, limite, err := kv.TrechoDoPedido(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p, err := s.loja.Listar(de, ate, limite, 3*time.Second)
+	if ocupada(w, err) {
+		return
+	}
+	if errors.Is(err, kv.ErrNaoLider) {
+		s.irAoLider(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	p.Faixas = nil
+	responder(w, p)
+}
+
+// limparVencidas roda em todos os nós, mas só o líder consegue propor.
+func (s *servidor) limparVencidas(parar <-chan struct{}) {
+	for t := time.NewTicker(250 * time.Millisecond); ; {
+		select {
+		case <-parar:
+			t.Stop()
+			return
+		case <-t.C:
+			if s.no.Situacao().Papel == raft.Lider.String() {
+				s.loja.Vencer(2 * time.Second)
+			}
+		}
+	}
 }
 
 func lerURL(t string) (string, error) {
@@ -467,7 +509,7 @@ func ocupada(w http.ResponseWriter, err error) bool {
 func (s *servidor) comandoDeGrupo(w http.ResponseWriter, r *http.Request) {
 	var c kv.Comando
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAnexar)).Decode(&c); err != nil ||
-		!slices.Contains([]string{"get", "trocar", "particionar", "soltar", "receber", "esquecer", "preparar", "terminar"}, c.Op) {
+		!slices.Contains([]string{"get", "trocar", "particionar", "soltar", "receber", "esquecer", "preparar", "terminar", "listar"}, c.Op) {
 		http.Error(w, "comando de grupo inválido", http.StatusBadRequest)
 		return
 	}
@@ -567,6 +609,7 @@ func main() {
 		s.no.Parar()
 	}()
 	s.no.Iniciar()
+	go s.limparVencidas(sinal.Done())
 	log.Printf("nó %d ouvindo em %s", *id, *addr)
 	ouvir := h.ListenAndServe
 	if seg != nil {

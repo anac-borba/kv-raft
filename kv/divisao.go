@@ -22,6 +22,7 @@ type pacote struct {
 	Epoca    uint64                  `json:"epoca"`
 	Dados    map[string]texto        `json:"dados"`
 	Clientes map[string]ultimoPedido `json:"clientes"`
+	Prazos   map[string]int64        `json:"prazos,omitempty"`
 }
 
 // divisao diz de quais faixas este grupo cuida. Nula quer dizer que o banco não está dividido.
@@ -77,10 +78,13 @@ func (l *Loja) mudarDivisao(c Comando) Resultado {
 				return Resultado{trava: &l.transacoes.trava(k).Trava}
 			}
 		}
-		p := pacote{Epoca: c.Epoca, Dados: map[string]texto{}, Clientes: maps.Clone(l.clientes)}
+		p := pacote{Epoca: c.Epoca, Dados: map[string]texto{}, Clientes: maps.Clone(l.clientes), Prazos: map[string]int64{}}
 		for k, v := range l.dados {
 			if FaixaDe(k) == c.Faixa {
 				p.Dados[k] = v
+				if t, vence := l.prazos[k]; vence {
+					p.Prazos[k] = t
+				}
 			}
 		}
 		r := emPacote(p)
@@ -89,7 +93,9 @@ func (l *Loja) mudarDivisao(c Comando) Resultado {
 		}
 		for k := range p.Dados {
 			delete(l.dados, k)
+			delete(l.prazos, k)
 		}
+		l.ordem = nil
 		delete(d.Donas, c.Faixa)
 		d.Saindo[c.Faixa] = p
 		return r
@@ -102,6 +108,8 @@ func (l *Loja) mudarDivisao(c Comando) Resultado {
 			return Resultado{Valor: "pacote inválido"}
 		}
 		maps.Copy(l.dados, p.Dados)
+		maps.Copy(l.prazos, p.Prazos)
+		l.ordem = nil
 		for cliente, u := range p.Clientes {
 			if meu, ok := l.clientes[cliente]; !ok || u.Seq > meu.Seq {
 				l.clientes[cliente] = u

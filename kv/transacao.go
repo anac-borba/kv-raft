@@ -180,6 +180,8 @@ func (l *Loja) apagar(indice uint64, chave string) bool {
 	_, existe := l.dados[chave]
 	if existe {
 		delete(l.dados, chave)
+		delete(l.prazos, chave)
+		l.ordem = nil
 		l.anotar(Mudanca{Indice: indice, Op: "del", Chave: chave})
 	}
 	return existe

@@ -91,7 +91,11 @@ func (h *historico) avisar() {
 func (m Mudanca) tamanho() int { return len(m.Chave) + len(m.Valor) + 48 }
 
 func (l *Loja) gravar(indice uint64, chave, valor string) {
+	if _, existe := l.dados[chave]; !existe {
+		l.ordem = nil
+	}
 	l.dados[chave] = texto(valor)
+	delete(l.prazos, chave)
 	l.anotar(Mudanca{Indice: indice, Op: "put", Chave: chave, Valor: valor})
 }
 

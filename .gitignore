@@ -4,3 +4,7 @@ cobertura.out
 __pycache__/
 certs/
 /kvnode
+jepsen/kvnode*
+jepsen/store/
+jepsen/target/
+jepsen/no/chave*

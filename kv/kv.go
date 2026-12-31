@@ -29,6 +29,13 @@ type Comando struct {
 	Faixa int    `json:"faixa,omitempty"`
 	Epoca uint64 `json:"epoca,omitempty"`
 
+	// Prazo é em quantos milissegundos a chave vence, e Agora, o relógio de quem recebeu o pedido.
+	Prazo int64 `json:"prazo,omitempty"`
+	Agora int64 `json:"agora,omitempty"`
+
+	Ate    string `json:"ate,omitempty"`
+	Limite int    `json:"limite,omitempty"`
+
 	Tx *Transacao
 }
 
@@ -62,18 +69,22 @@ type comandoJSON struct {
 	Antes   texto  `json:"antes,omitempty"`
 	Faixa   int    `json:"faixa,omitempty"`
 	Epoca   uint64 `json:"epoca,omitempty"`
+	Prazo   int64  `json:"prazo,omitempty"`
+	Agora   int64  `json:"agora,omitempty"`
+	Ate     string `json:"ate,omitempty"`
+	Limite  int    `json:"limite,omitempty"`
 
 	Tx *transacaoJSON `json:"tx,omitempty"`
 }
 
 func (c Comando) MarshalJSON() ([]byte, error) {
-	return json.Marshal(comandoJSON{c.Op, c.Chave, texto(c.Valor), c.Cliente, c.Seq, texto(c.Antes), c.Faixa, c.Epoca, c.Tx.paraJSON()})
+	return json.Marshal(comandoJSON{c.Op, c.Chave, texto(c.Valor), c.Cliente, c.Seq, texto(c.Antes), c.Faixa, c.Epoca, c.Prazo, c.Agora, c.Ate, c.Limite, c.Tx.paraJSON()})
 }
 
 func (c *Comando) UnmarshalJSON(b []byte) error {
 	var j comandoJSON
 	err := json.Unmarshal(b, &j)
-	*c = Comando{j.Op, j.Chave, string(j.Valor), j.Cliente, j.Seq, string(j.Antes), j.Faixa, j.Epoca, j.Tx.deJSON()}
+	*c = Comando{j.Op, j.Chave, string(j.Valor), j.Cliente, j.Seq, string(j.Antes), j.Faixa, j.Epoca, j.Prazo, j.Agora, j.Ate, j.Limite, j.Tx.deJSON()}
 	return err
 }
 
@@ -91,6 +102,9 @@ type foto struct {
 	Historico *historicoSalvo `json:"historico,omitempty"`
 
 	Transacoes *transacoes `json:"transacoes,omitempty"`
+
+	Prazos  map[string]int64 `json:"prazos,omitempty"`
+	Relogio int64            `json:"relogio,omitempty"`
 }
 
 type Resultado struct {
@@ -134,6 +148,10 @@ type Loja struct {
 	historico  historico
 	transacoes transacoes
 
+	prazos  map[string]int64
+	relogio int64
+	ordem   []string
+
 	LimiteLog  int
 	ultimaFoto uint64
 
@@ -142,7 +160,7 @@ type Loja struct {
 }
 
 func NovaLoja() *Loja {
-	l := &Loja{dados: map[string]texto{}, clientes: map[string]ultimoPedido{}, esperas: map[uint64]espera{}}
+	l := &Loja{dados: map[string]texto{}, clientes: map[string]ultimoPedido{}, esperas: map[uint64]espera{}, prazos: map[string]int64{}}
 	l.transacoes.preparar()
 	return l
 }
@@ -174,7 +192,10 @@ func (l *Loja) Aplicar(indice, termo uint64, cmd []byte) {
 		switch c.Op {
 		case "put":
 			l.gravar(indice, c.Chave, c.Valor)
+			l.marcarPrazo(c)
 			res = Resultado{Valor: c.Valor, Existe: true}
+		case "vencer":
+			l.vencer(indice, c.Agora)
 		case "trocar":
 			atual := l.dados[c.Chave]
 			if res = (Resultado{Valor: string(atual)}); string(atual) == c.Antes {
@@ -206,7 +227,7 @@ responder:
 	}
 	if l.LimiteLog > 0 && l.no != nil && indice-l.ultimaFoto >= uint64(l.LimiteLog) {
 		l.ultimaFoto = indice
-		f, _ := json.Marshal(foto{Dados: l.dados, Clientes: l.clientes, Indice: indice, Divisao: l.divisao, Historico: l.historico.salvar(), Transacoes: &l.transacoes})
+		f, _ := json.Marshal(foto{Dados: l.dados, Clientes: l.clientes, Indice: indice, Divisao: l.divisao, Historico: l.historico.salvar(), Transacoes: &l.transacoes, Prazos: l.prazos, Relogio: l.relogio})
 		l.no.Compactar(indice, f)
 	}
 }
@@ -226,6 +247,10 @@ func (l *Loja) Restaurar(b []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.dados, l.clientes, l.divisao = f.Dados, f.Clientes, f.Divisao
+	l.prazos, l.relogio, l.ordem = f.Prazos, f.Relogio, nil
+	if l.prazos == nil {
+		l.prazos = map[string]int64{}
+	}
 	l.transacoes = transacoes{}
 	if f.Transacoes != nil {
 		l.transacoes = *f.Transacoes
@@ -235,12 +260,28 @@ func (l *Loja) Restaurar(b []byte) {
 	l.aplicado = max(l.aplicado, f.Indice)
 }
 
-func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
+func (l *Loja) Ler(chave string, limite time.Duration) (r Resultado, err error) {
+	falhou := l.noPresente(limite, func() {
+		v, existe := l.dados[chave]
+		if r = (Resultado{Valor: string(v), Existe: existe}); !l.divisao.tem(chave) {
+			r, err = Resultado{}, ErrFora
+		} else if trava := l.transacoes.bloqueia("get", chave); trava != nil {
+			r, err = Resultado{}, &Ocupada{*trava}
+		}
+	})
+	if falhou != nil {
+		return Resultado{}, falhou
+	}
+	return r, err
+}
+
+// noPresente chama ver com a trava na mão, depois de confirmar que este nó ainda é o líder e já aplicou tudo o que foi confirmado até o pedido.
+func (l *Loja) noPresente(limite time.Duration, ver func()) error {
 	l.mu.Lock()
 	n := l.no
 	l.mu.Unlock()
 	if n == nil {
-		return Resultado{}, ErrNaoLider
+		return ErrNaoLider
 	}
 	fim := time.Now().Add(limite)
 	for {
@@ -249,28 +290,21 @@ func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
 			for time.Now().Before(fim) {
 				l.mu.Lock()
 				if l.aplicado >= ri {
-					v, existe := l.dados[chave]
-					fora, trava := !l.divisao.tem(chave), l.transacoes.bloqueia("get", chave)
+					ver()
 					l.mu.Unlock()
-					if fora {
-						return Resultado{}, ErrFora
-					}
-					if trava != nil {
-						return Resultado{}, &Ocupada{*trava}
-					}
-					return Resultado{Valor: string(v), Existe: existe}, nil
+					return nil
 				}
 				l.mu.Unlock()
 				time.Sleep(2 * time.Millisecond)
 			}
-			return Resultado{}, ErrTempo
+			return ErrTempo
 		}
 		if n.Situacao().Papel != raft.Lider.String() {
-			return Resultado{}, ErrNaoLider
+			return ErrNaoLider
 		}
 
 		if time.Now().After(fim) {
-			return Resultado{}, ErrTempo
+			return ErrTempo
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -279,6 +313,17 @@ func (l *Loja) Ler(chave string, limite time.Duration) (Resultado, error) {
 func (l *Loja) Executar(c Comando, limite time.Duration) (Resultado, error) {
 	if c.Op == "get" {
 		return l.Ler(c.Chave, limite)
+	}
+	if c.Op == "listar" {
+		p, err := l.Listar(c.Chave, c.Ate, c.Limite, limite)
+		if err != nil {
+			return Resultado{}, err
+		}
+		b, err := json.Marshal(p)
+		return Resultado{Valor: string(b), Existe: true}, err
+	}
+	if c.Prazo > 0 {
+		c.Agora = time.Now().UnixMilli()
 	}
 	b, _ := json.Marshal(c)
 	l.mu.Lock()
